@@ -512,7 +512,7 @@ export class Hall {
           )
         }
         easePart('head')
-        cyl(col, x, H - 0.24, z, 0.09, 0.074, 0.087, 0, 0, 0, group)
+        cyl(col, x, H - 0.24, z, 0.072, 0.074, 0.07, 0, 0, 0, group)
         oval(block ? 0xffaf68 : 0xd6dbe4, x, H - 0.135, z, 0.105, 0.135, 0.105, 0, 0, 0, group)
         oval(
           block ? 0xc36127 : volunteer ? 0x267766 : [0x626e89, 0x556685, 0x818da2, 0x657592][hue],
@@ -759,14 +759,12 @@ export class Hall {
     r.setClearColor(0xffffff, 0)
     r.render(scene, cam)
     const cast = document.querySelector('#cast')
-    const anchors = report.fields.map(({ target: t }) => vec(t.x, t.y + 0.15, t.z).project(cam))
-
+    const anchors = report.fields.map(({ target: t }, i) => vec(t.x, t.y + (i ? 0.23 : 0), t.z).project(cam))
     Array.from(cast.children).forEach((label, i) => {
       const v = anchors[i]
       const side = anchors[0].x <= anchors[1].x === (i === 0) ? -1 : 1
       label.style.left = (v.x + 1) * 50 + '%'
       label.style.top = (1 - v.y) * 50 + '%'
-      label.style.setProperty('--step', side * 20 + 'px')
       label.classList.toggle('west', side < 0)
       label.hidden = ((1 - v.y) * h) / 2 < 155 || Math.abs(v.x) > 0.77
     })

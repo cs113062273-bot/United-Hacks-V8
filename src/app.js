@@ -263,7 +263,7 @@ function compareViews() {
     .map(
       ({ report }, i) => `<section class="compare-pane">
     <div class="row shotname"><span>${i ? 'Proposed' : 'Before'} <b>${report.seat.id}</b></span><small>${report.o.y.toFixed(2)} m eye level</small></div>
-    <div class="compare-photo"><canvas aria-label="View from ${report.seat.id}"></canvas>
+    <div class="compare-photo"><canvas role="img" aria-label="View from ${report.seat.id}"></canvas>
     ${report.fields.map((f, j) => `<button class="frame ${f.counts.size ? 'obstructed' : ''}" data-action="${i ? 'new' : 'old'}target${j}" aria-label="${f.target.name} from ${report.seat.id}"></button>`).join('')}</div>
     <div class="shotdata">${report.fields.map((f, j) => signal(f, j, i ? 'new' : 'old')).join('')}</div>
   </section>`,
@@ -336,7 +336,6 @@ function render() {
           'full',
           icon('users') + (hall.full ? 'Show blockers only' : 'Show full audience'),
           'border',
-          `aria-pressed="${!!hall.full}"`,
         )
       : ''
   $('#tools').innerHTML =
@@ -584,8 +583,9 @@ function propose({
   margin = state.p.margin,
   release = false,
   pairs = rowsOf(state.p),
-  tab = 'rows',
+  tab = policy.tab ?? 'rows',
 } = {}) {
+  policy.tab = tab
   const now = rowsOf(state.p),
     moving = String(pairs) !== String(now)
   const p = { ...state.p, drift, ...(moving && { pairs }) }
@@ -657,6 +657,8 @@ function propose({
   )
   let choices = null,
     partials = {}
+  const spoken = (kept, volunteers) =>
+    kept === undefined ? 'No plan' : `${kept} places kept, ${people(volunteers)}`
   const rate = (c) => {
     const best = allocate(c.set, policy.limit)[0]
     return best && !best.conflicts.length
@@ -689,12 +691,13 @@ function propose({
       el.setAttribute('aria-pressed', String(levels[i] === margin))
       el.children[1].textContent = bad ? 'No plan' : sum.kept
       el.children[2].textContent = bad ? '—' : sum.volunteers
+      el.ariaLabel = `+${Math.round(levels[i] * 100)} cm buffer. ${bad ? spoken() : spoken(sum.kept, sum.volunteers)}`
     })
     const sum = best && total(base, best)
     const rated = choices?.map(rate).filter(Boolean).sort(better)
     if (tab === 'rows') {
-      const line = (c, label) =>
-        `<button data-rows="${c.pairs}" aria-pressed="${String(c.pairs) === String(pairs)}"><b>${label}</b><span>${c.gap}</span><span>${c.kept ?? 'No plan'}</span><span>${c.volunteers ?? '—'}</span></button>`
+      const line = (c, label, now = '') =>
+        `<button data-rows="${c.pairs}" aria-pressed="${String(c.pairs) === String(pairs)}" aria-label="Rows ${label}${now && ', current'}. ${c.gap} row${c.gap === 1 ? '' : 's'} apart. ${spoken(c.kept, c.volunteers)}"><b>${label}${now}</b><span>${c.gap}</span><span>${c.kept ?? 'No plan'}</span><span>${c.volunteers ?? '—'}</span></button>`
       const gaps = [...new Map(rated?.toReversed().map((c) => [c.gap, c])).values()].sort(
         (a, b) => a.gap - b.gap,
       )
@@ -718,7 +721,7 @@ function propose({
       const scroll = $('.rows').scrollTop
       $('.rows').innerHTML =
         '<div><span>Outer / aisle</span><span>Rows apart</span><span>Places kept</span><span>Volunteers</span></div>' +
-        line(current, rowNames(now) + '<small>Current</small>') +
+        line(current, rowNames(now), ' <small>Current</small>') +
         (rated
           ? gaps.map((c) => line(c, rowNames(c.pairs))).join('') ||
             '<p class="small">No alternative rows clear all views.</p>'
@@ -885,7 +888,7 @@ function rehearse() {
   }
   $('#stress').oninput = showRisk
   showRisk()
-  $('#replan').onclick = () => propose({ margin: +$('#stress').value / 100 })
+  $('#replan').onclick = () => propose({ margin: +$('#stress').value / 100, tab: 'height' })
 }
 function validPairs(p) {
   const v = p.pairs
@@ -1019,12 +1022,13 @@ const actions = {
     preview = false
     mode = priorMode
     render()
+    // Closing the dialog returns focus here.
+    $('aside .primary').focus()
     propose({
       drift: plan.p.drift,
       margin: plan.p.margin,
       pairs: rowsOf(plan.p),
       release: plan.release,
-      tab: 'rows',
     })
   },
   review: () => {
@@ -1151,9 +1155,11 @@ document.addEventListener('click', (e) => {
           : 'before'
         : a === 'apply'
           ? 'export'
-          : a.startsWith('assign:')
-            ? 'seat:' + a.split(':')[1]
-            : a
+          : a === 'cancel'
+            ? 'solve'
+            : a.startsWith('assign:')
+              ? 'seat:' + a.split(':')[1]
+              : a
     const choices = [...document.querySelectorAll('button[data-action="' + next + '"]')]
     choices.find((el) => el.checkVisibility())?.focus()
   }
