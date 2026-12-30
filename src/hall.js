@@ -84,7 +84,7 @@ export class Hall{
   }
   home(){
     const {end}=this.room
-    this.controls.target.set(0,.82,(end-2.7)/2)
+    this.controls.target.set(0,1.89,(end-1.65)/2)
     this.cam.position.copy(this.controls.target).add(vec(8,14,21))
     this.cam.zoom=1;this.controls.update();this.queue()
   }
@@ -143,9 +143,9 @@ export class Hall{
       const px=side*(W/2-1.48)
       blob(px,deck+.01,-1.18,1.25,1.12)
       cyl(0xf1ece0,px,deck+.23,-1.18,.245,.45,.245)
-      for(let j=0;j<19;j++){
-        const a=j*2.4, r=.12+.025*(j%6)
-        oval([0x376552,0x53784a,0x657d48,0x274e3d][j%4],px+Math.sin(a)*r,deck+.73+(j%4)*.1,-1.18+Math.cos(a)*r,.09,.48,.045,.2+r*2,a,0)
+      for(let j=0;j<21;j++){
+        const a=j*2.4, r=.05+.037*(j%7)
+        oval([0x376552,0x53784a,0x657d48,0x274e3d][j%4],px+Math.sin(a)*r,deck+.99-r,-1.18+Math.cos(a)*r,.085,.42,.04,0,a,-r*3.6)
       }
     }
     const limb=(x,y,z,b,c,d,r,color)=>{
@@ -165,11 +165,17 @@ export class Hall{
         limb(a,deck+1.369,z,a+side*.06,b,z+.075,.063,coat)
         limb(a+side*.06,b,z+.075,x+side*.112,deck+(i?1.36+side*.065:1.18),z+.23,.055,coat)
         oval(skin,x+side*.112,deck+(i?1.36+side*.065:1.18),z+.23,.06,.083,.05)
+        oval(0x251d1a,x+side*.041,deck+1.593,z+.115,.009,.012,.007)
+        oval(skin,x+side*.118,deck+1.57,z,.016,.028,.017)
       }
       soft(coat,x,deck+1.14,z,.427,.598,.25)
       cyl(skin,x,deck+1.46,z,.075,.17,.07)
       oval(skin,x,deck+1.596,z,.118,.146,.122)
       oval(0x372725,x,deck+1.683,z-.022,.126,.087,.125)
+      if(!i){
+        box(0xf4f5fa,x,deck+1.33,z+.13,.083,.19,.014)
+        box(0x192850,x,deck+1.345,z+.143,.037,.139,.013)
+      }
       if(i)oval(0x372725,x,deck+1.669,z-.133,.09,.092,.082)
       if(!i){
         box(0x916242,x,deck+.565,z+.34,.47,1.1,.238)
@@ -217,25 +223,32 @@ export class Hall{
         const group=block?scene:eyeOnly
         const col=block?0xff9246:s.bay?0x466ecb:volunteer?0x359982:0xb8c2d0
         const h=H-.235-.48
-        cyl(col,x,.48+h/2,z,.218,h,.129,0,0,0,group)
+        item('body',col,x,.48+h/2,z,.218,h,.129,0,0,0,group)
+        cyl(col,x,H-.24,z,.09,.074,.087,0,0,0,group)
         oval(block?0xffac66:0xc9cfd9,x,H-.135,z,.105,.135,.105,0,0,0,group)
       }
     }
     this.pickables=[]
     for(const {shape,items,group} of batches.values()){
       const geo=shape==='soft'?new RoundedBoxGeometry(1,1,1,2,.14):shape==='oval'?new T.SphereGeometry(1,18,14):
-        shape==='cyl'?new T.CylinderGeometry(1,1,1,32):shape==='wheel'?new T.TorusGeometry(1,.065,8,32):
+        shape==='cyl'?new T.CylinderGeometry(1,1,1,32):shape==='body'?new T.LatheGeometry(
+          [[0,-.5],[.95,-.5],[.91,-.12],[1,.37],[.99,.412],[.95,.444],[.84,.47],[.52,.49],[.38,.5],[0,.5]].map(a=>new T.Vector2(...a)),36
+        ):shape==='wheel'?new T.TorusGeometry(1,.065,8,32):
         shape==='shade'?new T.PlaneGeometry(1,1).rotateX(-Math.PI/2):new T.BoxGeometry()
       const mat=shape==='shade'?new T.MeshBasicMaterial({transparent:true,map:this.textures[0],depthWrite:false}):
         new T.MeshStandardMaterial({roughness:.78,map:shape==='wood'?this.textures[1]:null})
       const mesh=new T.InstancedMesh(geo,mat,items.length)
       items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,c)})
       mesh.receiveShadow=mesh.castShadow=shape!=='shade'
+      if(group===eyeOnly)mesh.castShadow=false
       if(shape==='hit'){mesh.visible=false;this.pickables.push(mesh)}
       group.add(mesh)
     }
     for(const f of report.fields){
-      const a=vec(origin.x,origin.y,origin.z),b=vec(f.target.x,f.target.y,f.target.z)
+      // Aim the guide at a blocked sample if the center ray happens to pass.
+      const sample=f.rays.filter(r=>r.hits.length).sort((a,b)=>Math.hypot(a.t.x-f.target.x,a.t.y-f.target.y)-Math.hypot(b.t.x-f.target.x,b.t.y-f.target.y))[0]
+      const point=sample?.t??f.target
+      const a=vec(origin.x,origin.y,origin.z),b=vec(point.x,point.y,point.z)
       const color=f.counts.size?0xff6700:0x00936d
       const line=new T.Mesh(new T.TubeGeometry(new T.LineCurve3(a,b),1,.024,8,false),new T.MeshBasicMaterial({color,depthTest:false,transparent:true}))
       line.renderOrder=4;hallOnly.add(line)
@@ -268,9 +281,26 @@ export class Hall{
       thumb.getContext('2d').drawImage(el,0,0)
       this.refresh=false
     }
-    if(this.mode==='eye'){seatView(rw,rh);return}
+    if(this.mode==='eye'){
+      seatView(rw,rh)
+      const annotations=document.querySelector('#targets')
+      annotations.replaceChildren()
+      for(const [i,{target:t,counts}] of report.fields.entries()){
+        const a=vec(t.x-t.w/2,t.y+t.h/2,t.z).project(eye)
+        const b=vec(t.x+t.w/2,t.y-t.h/2,t.z).project(eye)
+        const el=document.createElement('button')
+        el.dataset.action='target'+i
+        el.className='outline '+(counts.size?'obstructed':'')
+        el.style.cssText='left:'+(1+a.x)*50+'%;top:'+(1-a.y)*50+'%;width:'+(b.x-a.x)*50+'%;height:'+(a.y-b.y)*50+'%'
+        const label=document.createElement('span')
+        label.textContent=t.name
+        el.append(label);annotations.append(el)
+      }
+      return
+    }
     const e=this.room.end
-    const k=Math.max((this.room.width*.94+(e+4.2)*.36)*h/w,(e+4.2)*.53+this.room.width*.185+3.8)*.55
+    const k=Math.max((this.room.width*.94+(e+4.2)*.36)*h/w*1.095,
+      ((e+4.2)*.526+this.room.width*.19+3.64)*h/(h-144))*.5
     Object.assign(cam,{top:k,bottom:-k,left:-k*w/h,right:k*w/h})
     cam.updateProjectionMatrix()
     this.eyeOnly.visible=false;this.hallOnly.visible=true

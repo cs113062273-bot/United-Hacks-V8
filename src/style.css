@@ -69,6 +69,10 @@ aside{width:clamp(350px,27vw,424px);background:white;border-left:1px solid var(-
 .expand{left:auto;right:10px;display:grid;place-items:center;padding:6px}
 .thumb:hover .expand{background:var(--blue)}
 .thumb svg{width:16px;height:16px}
+.adjust{padding:0;gap:2px;font:inherit;color:#294fb8}
+.adjust svg{width:13px}
+.adjust:disabled{opacity:1;color:inherit}
+.adjust:disabled svg{display:none}
 .eyeheight{margin:9px 0 21px;font-variant-numeric:tabular-nums}
 .crowd{margin:9px 0 13px}
 .results{border-bottom:1px solid var(--line)}
@@ -90,7 +94,13 @@ small{display:block}
 .actions .row{margin-bottom:12px}
 .compare{margin:-6px 0 12px}
 .back{font-weight:500;color:var(--blue);padding:2px;margin-bottom:10px}
-.summary{margin-top:18px}
+.summary{margin:12px 0 16px;background:#f1f5ff;padding:14px;border-radius:12px}
+.agreements{margin-top:10px;font-size:14px}
+.inspect:has(.compare) .results{margin-top:0}
+.inspect:has(.compare) .target{padding:5px 0}
+.inspect:has(.compare) .eyeheight{margin-bottom:10px}
+.inspect:has(.compare) .summary p{margin:5px 0}
+.grid button.block{background:#ffdfc5;color:#853709;border-color:#ecad7e}
 .summary p{font-size:14px;margin-top:8px;color:#485572}
 #floor{overflow:auto;display:grid;place-items:center;padding:94px 3% 85px}
 .planwrap{width:min(94%,900px);text-align:center}
@@ -116,6 +126,9 @@ dialog .option{width:100%;text-align:left;justify-content:flex-start;padding:13p
 .option small{margin-top:4px}
 .toggle{padding:8px 0;gap:8px;font-weight:600}
 input[type=checkbox]{accent-color:var(--blue);width:18px;height:18px}
+#drift{width:125px;margin:0 0 0 auto}
+.planning{width:490px}
+.planning .toggle{padding:5px 0}
 .proposal{background:#f2f5ff;padding:18px;margin:14px 0;border-radius:12px}
 .proposal h2{font-size:18px;letter-spacing:-.3px}
 .proposal p,.proposal .row{font-size:14px;margin:7px 0}
@@ -129,9 +142,31 @@ input[type=checkbox]{accent-color:var(--blue);width:18px;height:18px}
 .matrix span{aspect-ratio:1;background:#a7d9cd;border-radius:2px}
 .matrix .blocked{background:#ec8543}
 #sheet{display:none}
+#vol{accent-color:var(--blue);width:100%;margin:3px 0;cursor:pointer}
+#volcount{margin-left:auto;color:var(--blue)}
+.pairtitle{margin:16px 0 8px}
+select{font:inherit;color:inherit;background:white;width:100%;padding:7px 10px;border:1px solid #c9d2e0;border-radius:7px;margin-top:4px}
+.planwrap .summary{text-align:left;margin:20px auto;width:90%}
+.planwrap .summary p{margin:5px 0}
+#workspace:not(.eye) #targets{display:none}
+.outline{position:absolute;border:2px dashed white;border-radius:3px;box-shadow:0 0 0 2px #0e765e,inset 0 0 0 1px #0e765e;padding:0}
+.outline span{position:absolute;bottom:calc(100% + 9px);background:#09654e;color:white;border-radius:6px;padding:4px 8px;font-size:13px}
+.outline.obstructed{box-shadow:0 0 0 2px #b24d10,inset 0 0 0 1px #b24d10}
+.outline.obstructed span{background:#a64009}
+.outline:hover{background:#ffffff30}
+@media(max-height:760px){
+ .inspect{padding:10px 18px}.target{padding:4px 0}.baytabs button{padding:6px 0}
+ .actions{padding:10px 18px}.actions .wide{height:40px}.actions .row{margin-bottom:6px}
+ .note{gap:6px;font-size:13px}.chips{margin-top:5px}.chips button{padding:2px 8px}
+ .inspect:has(.compare) .summary{padding:8px 12px;margin:6px 0 9px}
+ .inspect:has(.compare) .summary p{font-size:13px;margin:3px 0}
+ .inspect:has(.compare) .target small{display:none}
+ .summary{font-size:13px}.crowd button{padding:5px}.heading{margin-bottom:5px}
+}
 @media(max-height:850px){
   header{height:62px}main{height:calc(100dvh - 62px)}
   .inspect{padding:12px 20px}.heading{margin-bottom:10px}h1{font-size:22px}
+  .planning{padding:18px 24px}.planning p{margin:6px 0 9px}.planning .proposal{padding:10px 16px;margin:7px 0}
   .eyeheight{margin:6px 0 11px}.baytabs{margin:6px 0 10px}.target{padding:6px 0}
   .actions{padding:12px 20px}.actions .row{margin-bottom:8px}
   .crowd{margin:5px 0 6px}.note,.success{margin-top:10px}
@@ -147,6 +182,6 @@ input[type=checkbox]{accent-color:var(--blue);width:18px;height:18px}
   table{border-collapse:collapse;width:100%;font-size:9pt}
   td,th{padding:5pt 2pt;border:1px solid #acb4c5;text-align:center}
   .map{font-size:8pt}.flag{font-weight:bold;border:2px solid #1b2935}
-  .stage{color:black;border:1px solid black;margin:12pt auto 6pt;padding:4pt}
+  .stage{text-align:center;background:white;color:black;border:1px solid black;margin:12pt auto 6pt;padding:4pt}
   tr{break-inside:avoid}
 }
