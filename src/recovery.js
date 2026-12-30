@@ -131,7 +131,7 @@ export function recoveryDrill({
     <div class="roster"><span>Ask to sit</span><strong>${names(option.reserve)}</strong>
     <span>Still seated</span><strong>${names(next.stay.filter((s) => state.stay.includes(s)))}</strong>
     <span>Can stand</span><strong>${names(released)}</strong></div>
-    <p class="coverage">${released.length > 1 ? 'Plan B covers all ' + released.length + ' withdrawals at once.' : id + ' can stand with these marks.'}</p>`
+    <p class="coverage">${released.length > 1 ? 'Plan B covers ' + (released.length === 2 ? 'both' : 'all ' + released.length) + ' withdrawals at once.' : id + ' can stand with these marks.'}</p>`
       ids.forEach((el) => el.classList.toggle('protected', released.includes(el.dataset.testSeat)))
     } else {
       result.innerHTML = `<div class="b-score caution">${icon('triangle-alert')}<div><b>${!affected.length ? 'No change needed' : cheapest ? 'More standbys needed' : 'No substitute marks'}</b><small>${id} keeps the ticket</small></div></div>
