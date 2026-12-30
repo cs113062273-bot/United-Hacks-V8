@@ -25,6 +25,16 @@ The best rows for each distance between the outer and aisle pairs all keep 72 pl
 
 Greater distance costs more volunteers. The table leaves that choice to the venue and its guests.
 
+## When a volunteer stands
+
+Keep every ticket, wheelchair row, empty place and motion allowance. For A and D, switch the speaker to 0.89 m right and the interpreter to 1.90 m left. If A5, A7, B5 and B7 agree to sit with C6 and C7, all of A6, A8, B6 and B8 can stand together. Keeping the original stage order lets A6 and B6 stand with three new requests. A withdrawal at C6 or C7 requires changing the seating constraints.
+
+The backup search discards any pair of marks requiring a new empty place or a locked seat. For a selected withdrawal and standby limit, it covers as many original agreements as possible, then minimizes new requests and movement. The order filter runs before equivalent positions are grouped. On both graduation layouts the evaluation checks every volunteer at every integer standby limit against direct enumeration, with and without the order filter.
+
+Across the 96 synthetic halls, the primary plans with movable rows and marks required 671 seated agreements. Each was withdrawn separately. Every withdrawal broke a view. One preselected backup per hall could cover **249 of 671** cases. Choosing the marks after identifying the seat covered **260 of 671** with unlimited standby requests. The other 411 cases had no replacement within these constraints. Both searches allow switching stage order.
+
+For each resulting obstruction, the checker recovers a specific body position, height and point on the target from the intersection calculation. A separate segment predicate checks that the ray hits that body. The ring on the diagram identifies one possible contact. Orange samples can come from different poses.
+
 **When a ticket cannot change.** Lock D6 so its guest is free to stand. None of the 67,962 mark pairs clears every view in rows B and E. The closest plan clears seven of eight views with 2 empty seats and 7 volunteers. E6 loses the speaker and keeps the interpreter. Moving the pairs to rows D and A clears everything with all 72 places and 9 volunteers.
 
 **When the viewers change.** With eye levels of 1.12, 1.25, 1.06 and 1.22 m in B1, B12, E6 and E7 order, the plan made for 1.16 m fails. Replanning needs 1 empty seat and 12 volunteers.

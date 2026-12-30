@@ -1,5 +1,7 @@
 import './style.css'
 import './studio.css'
+import './recovery.css'
+import { recoveryDrill } from './recovery'
 import {
   createIcons,
   ChevronDown,
@@ -40,7 +42,17 @@ import {
 } from 'lucide'
 import { Hall } from './hall'
 import { layout, examples, limits, inspect, firstObstruction, exposure, rowsOf } from './engine'
-import { solve, applyPlan, allocate, reconsider, rowChoices, rowPlans, spread, partial } from './planner'
+import {
+  solve,
+  applyPlan,
+  allocate,
+  reconsider,
+  rowChoices,
+  rowPlans,
+  spread,
+  partial,
+  backupOptions,
+} from './planner'
 import { printSheet } from './sheet'
 const icons = {
   ChevronDown,
@@ -252,7 +264,35 @@ function snapshot(data) {
   return { data, room, report: all[bay], good: all.filter((c, i) => c.clear && other[i].clear).length }
 }
 let comparison,
+  previewOrigin,
   priorMode = 'hall'
+const backupButton = () =>
+  button('backup', icon('users') + 'What if a volunteer stands?' + icon('chevron-right'), 'backup-link')
+function backup(initial) {
+  const data = preview ? applyPlan(state, plan) : state
+  recoveryDrill({
+    state: data,
+    initial,
+    preview,
+    open,
+    close,
+    icon,
+    fixIcons,
+    offset,
+    toast,
+    draw:
+      hall &&
+      ((views, root) => {
+        hall.compare(views, root)
+        if (mode !== 'compare') hall.update(current(), room, report, mode)
+      }),
+    commit: (next, replan) => {
+      commit(next)
+      if (replan) propose({ tab: 'rows' })
+      else $('aside .actions button').focus()
+    },
+  })
+}
 function compareViews() {
   const start = { ...state, p: { ...state.p, drift: plan.p.drift, margin: plan.p.margin } }
   const end = applyPlan(state, plan)
@@ -284,6 +324,7 @@ function compareViews() {
     <h2>Audience posture</h2>${audience(up)}
     <div class="delta">${summary('Spaces clear', a.good + ' / 4', b.good + ' / 4')}${summary('Places kept', total - start.held.length, total - end.held.length)}${summary('Seated volunteers', start.stay.length, end.stay.length)}</div>
     ${changes()}
+    ${b.good === 4 && end.stay.length ? backupButton() : ''}
     </div><div class="actions"><div class="row" role="status"><strong>${b.good} of 4 spaces clear</strong><span class="subtle">Seated and standing</span></div>
     ${button('apply', icon('check') + (plan.partial ? 'Apply partial plan' : 'Apply changes'), 'primary wide')}</div>`
   hall.compare(comparison)
@@ -389,7 +430,8 @@ function render() {
         : ids.length
           ? `<div class="note">${icon('focus')}<div>${ids.length} obstructing seat${ids.length === 1 ? '' : 's'}<div class="chips">${ids.map((id) => button('seat:' + id, id)).join('')}</div></div></div>`
           : good === 4
-            ? button('agreements', icon('users') + 'Rehearse this plan', 'border wide agreements')
+            ? (stay.length ? backupButton() : '') +
+              button('agreements', icon('users') + 'Rehearse this plan', 'border wide agreements')
             : `<p class="success">Both targets are clear from ${seat.id}.</p>`
     }
   </div><div class="actions">
@@ -528,7 +570,7 @@ function seatImpact(id) {
   return risks.length
     ? 'If this guest stands, they block ' +
         risks.join(', ') +
-        '. Keep this seat empty, or lock the ticket and look for another plan.'
+        '. Lock the ticket to keep it occupied when replanning.'
     : 'This guest can stand without blocking either target.'
 }
 function pick(id) {
@@ -549,7 +591,7 @@ function pick(id) {
   }
   open(
     'Seat ' + id,
-    `<p>${seatImpact(id)}</p>${[
+    `<p>${seatImpact(id)}</p>${state.stay.includes(id) && $('aside [data-action=backup]') ? button('backup:' + id, 'Test a backup for ' + id + icon('arrow-right'), 'backup-link') : ''}${[
       ['auto', 'Standard', 'Follows the audience posture'],
       ['locked', 'Lock seat', 'Keep this ticket and allow standing'],
       ['stay', 'Stay seated', 'A volunteer agrees to stay seated'],
@@ -652,7 +694,7 @@ function propose({
     </section></div>
     <div class="proposal" aria-live="polite"></div>
     <div class="decision"><p class="small" id="combos"></p>
-    ${button('showplan', 'Review seats', 'border')}${button('review', '', 'primary')}</div>`,
+    ${button('showplan', 'Review seats', 'border')}${button('review', '', 'primary')}<button id="fast-preview" class="primary" hidden></button></div>`,
     'planning',
   )
   let choices = null,
@@ -664,6 +706,7 @@ function propose({
     return best && !best.conflicts.length
       ? {
           pairs: c.pairs,
+          plan: { ...best, release: true },
           gap: spread(c.pairs),
           move: best.move,
           ...total(reconsider(state, true), best),
@@ -737,7 +780,7 @@ function propose({
     )
     const tip = moving ? null : (wins.find((c) => c.gap >= spread(now)) ?? wins[0])
     const tipText = tip
-      ? `<button data-rows="${tip.pairs}" class="tip">${icon('accessibility')}<span><b>Rows ${rowNames(tip.pairs)} keep ${tip.kept} places with ${people(tip.volunteers)}.</b> ${tip.gap === spread(now) ? 'Still ' + tip.gap : tip.gap + ' instead of ' + spread(now)} row${tip.gap === 1 ? '' : 's'} apart.</span>${icon('arrow-right')}</button>`
+      ? `<button data-rows="${tip.pairs}" class="tip">${icon('accessibility')}<span><b>Rows ${rowNames(tip.pairs)} keep ${tip.kept} places with ${people(tip.volunteers)}.</b> ${tip.gap === spread(now) ? 'Still ' + tip.gap : tip.gap + ' instead of ' + spread(now)} row${tip.gap === 1 ? '' : 's'} apart.</span>See layout ${icon('arrow-right')}</button>`
       : choices || moving
         ? ''
         : '<p class="tip small">Checking whether other wheelchair rows need fewer changes…</p>'
@@ -774,15 +817,43 @@ function propose({
       <p>${plans[0].conflicts.join(', ')} cannot change in these rows.</p>
       ${best ? `<p>${8 - best.lost.length} of 8 views can be clear with ${seatsText(empties)} and ${people(sum.volunteers)}. Still blocked · ${best.lost.map(([k, ids]) => k + ' by ' + ids.join(', ')).join('; ')}</p>` : ''}</div>${marks}`
     if (tipText) $('.proposal').insertAdjacentHTML('beforeend', tipText)
-    $('#combos').textContent =
-      count(options) +
-      ' of ' +
-      count(plans) +
-      ' stage layouts fit. Fewer empty seats first, then fewer volunteers and less movement.'
+    const proposed = tip ? applyPlan(state, tip.plan) : previewPlan
+    const standby =
+      proposed?.stay.length && !policy.fixed && (tip || !plan.partial)
+        ? backupOptions(proposed)[0]
+        : null
+    const countText = count(options) + ' of ' + count(plans) + ' stage layouts fit.'
+    $('#combos').textContent = standby
+      ? 'Rows ' +
+        rowNames(rowsOf(proposed.p)) +
+        ' · One backup covers ' +
+        standby.covered.length +
+        ' of ' +
+        proposed.stay.length +
+        ' volunteers with ' +
+        standby.reserve.length +
+        ' standbys.'
+      : countText + ' Fewer empty seats first, then fewer volunteers and less movement.'
+    $('#combos').title = countText
     const review = dialog.querySelector('[data-action="review"]')
     review.innerHTML =
-      (options.length ? 'Preview changes' : 'Preview partial plan') + icon('arrow-right')
-    review.className = options.length ? 'primary' : 'border'
+      (options.length
+        ? tip
+          ? 'Preview ' + rowNames(now)
+          : 'Preview changes'
+        : 'Preview partial plan') + (tip ? '' : icon('arrow-right'))
+    review.className = options.length && !tip ? 'primary' : 'border'
+    const fast = $('#fast-preview')
+    fast.hidden = !tip
+    if (tip) {
+      fast.innerHTML = 'Preview ' + rowNames(tip.pairs) + icon('arrow-right')
+      fast.onclick = (e) => {
+        plan = tip.plan
+        policy.tab = 'rows'
+        actions.review()
+        if (!e.detail) $('aside [data-action="adjust-plan"]').focus()
+      }
+    }
     review.hidden = !best
     dialog.querySelector('[data-action="showplan"]').hidden = !!options.length
     fixIcons()
@@ -974,14 +1045,55 @@ function details(i, source = report) {
   const f = source.fields[i]
   open(
     f.target.name + ' from ' + source.seat.id,
-    `<p>${f.counts.size ? 'Blocked by ' + [...f.counts.keys()].join(', ') : 'Full target clear'} in the current posture.</p>
-    <div class="matrix">${f.rays.map((r) => `<span class="${r.hits.length ? 'blocked' : ''}" title="${r.hits.join(', ') || 'Clear'}"></span>`).join('')}</div>
+    `<div class="proof-grid"><section>
+    <h2>${f.counts.size ? 'Where the view is blocked' : 'Full target clear'}</h2>
+    <div class="matrix">${f.rays.map((r) => `<span class="${r.hits.length ? 'blocked' : ''}" title="${r.hits.join(', ') || 'Clear'}"></span>`).join('')}<i class="impact-point" hidden></i></div>
     ${f.counts.size && !f.blocked ? '<p class="far">An obstruction falls between the sample points. The full rectangle fails the check.</p>' : ''}
-    <p>${f.rays.length - f.blocked} of ${f.rays.length} sampled points visible. Orange points show where the view is interrupted.</p>
-    <p class="small">The planner checks the entire ${(f.target.w * 100).toFixed(0)} × ${(f.target.h * 100).toFixed(0)} cm rectangle, including the gaps between samples.</p>${button('showplan', 'Locate seats', 'border wide')}`,
+    <p class="small"><strong>${f.rays.length - f.blocked} of ${f.rays.length}</strong> sampled points clear in this posture. Orange marks possible obstructions.</p></section>
+    <section><h2>${f.counts.size ? 'Trace a blocked ray' : 'How this check works'}</h2>
+    <div class="test-ids">${f.contacts.map((s) => `<button data-hit="${s.id}">${s.id}</button>`).join('')}</div>
+    <div id="ray-detail" aria-live="polite"></div>
+    <p class="small">The planner checks the entire ${(f.target.w * 100).toFixed(0)} × ${(f.target.h * 100).toFixed(0)} cm rectangle, including the gaps between samples. ${f.contacts.length ? 'The ring shows one possible hit. Orange points can involve different poses.' : ''}</p>
+    ${button('showplan', 'Locate seats', 'border wide')}</section></div>`,
+    'proof',
   )
+  function trace(c) {
+    for (const el of dialog.querySelectorAll('[data-hit]'))
+      el.setAttribute('aria-pressed', String(el.dataset.hit === c.id))
+    const dot = $('.matrix .impact-point'),
+      { o } = source
+    dot.hidden = false
+    dot.style.left = 50 + (100 * (c.target.x - f.target.x)) / f.target.w + '%'
+    dot.style.top = 50 - (100 * (c.target.y - f.target.y)) / f.target.h + '%'
+    const scale = 360 / (o.z - f.target.z)
+    const x = (z) => 27 + (o.z - z) * scale,
+      y = (h) => 154 - h * 45
+    const shift = (n) =>
+      Math.abs(n) < 0.00001
+        ? 'Centered'
+        : Math.abs(n * 100).toFixed(1) + ' cm ' + (n > 0 ? 'right' : 'left')
+    $('#ray-detail').innerHTML = `<svg viewBox="0 0 416 177" class="ray-trace" aria-hidden="true">
+    <path d="M12 154H404" stroke="#65769c"/>
+    <path d="M27 ${y(o.y)} V154 M387 ${y(f.target.y)} V154" stroke="#a9b9cf" stroke-dasharray="3 4"/>
+    <rect x="${x(c.z) - 0.129 * scale}" width="${0.258 * scale}" y="${y(c.height - 0.235)}" height="${45 * (c.height - 0.235)}" rx="2" fill="#ffb784"/>
+    <ellipse cx="${x(c.z)}" cy="${y(c.height - 0.135)}" rx="${scale * 0.105}" ry="6.075" fill="#e3722d"/>
+    <path d="M387 ${y(f.target.y + f.target.h / 2)} v${45 * f.target.h}" stroke="#2364de" stroke-width="7"/>
+    <path d="M27 ${y(o.y)} L387 ${y(c.target.y)}" stroke="#18396e" stroke-width="2"/>
+    <circle cx="27" cy="${y(o.y)}" r="5" fill="#285bdf"/>
+    <circle cx="${x(c.point.z)}" cy="${y(c.point.y)}" r="5" fill="#ac410b" stroke="white" stroke-width="2"/>
+    <path d="M${x(c.point.z)} ${y(c.point.y) - 6} V31" stroke="#ac410b" stroke-dasharray="3 2"/>
+    <g text-anchor="middle" font-size="13" font-weight="700" fill="#19335d"><text x="27" y="170">${source.seat.id}</text><text x="376" y="170">Stage</text><text x="${Math.max(45, Math.min(360, x(c.point.z)))}" y="22">${c.id} · ${c.part}</text></g></svg>
+    <div class="row small">Side view · independent scales<span>${(o.z - c.point.z).toFixed(2)} m ahead</span></div>
+    <div class="hit-values"><div class="row">${c.id} · top at ${c.height.toFixed(2)} m<b>${shift(c.shift)}</b></div>
+    <div class="row">${f.target.name} from mark<b>${shift(c.drift)}</b></div></div>`
+  }
+  if (f.contacts.length) {
+    trace(f.contacts[0])
+    dialog.querySelectorAll('[data-hit]').forEach((el, k) => (el.onclick = () => trace(f.contacts[k])))
+  }
 }
 const actions = {
+  backup: () => backup(),
   skip: () => $('.actions button').focus(),
   agreements: rehearse,
   close,
@@ -1019,6 +1131,7 @@ const actions = {
   <label class="file">Open saved plan<input type="file" accept=".json" id="file"></label><p id="invalid" role="alert"></p>`,
     ),
   'adjust-plan': () => {
+    state = previewOrigin
     preview = false
     mode = priorMode
     render()
@@ -1033,6 +1146,8 @@ const actions = {
   },
   review: () => {
     close()
+    previewOrigin = state
+    state = { ...state }
     priorMode = mode
     if (hall) mode = 'compare'
     preview = true
@@ -1041,6 +1156,7 @@ const actions = {
     $('aside').scrollTop = 0
   },
   cancel: () => {
+    state = previewOrigin
     mode = priorMode
     preview = false
     render()
@@ -1055,7 +1171,9 @@ const actions = {
   },
   apply: () => {
     if (mode === 'compare') mode = priorMode
-    commit(applyPlan(state, plan))
+    const next = applyPlan(state, plan)
+    state = previewOrigin
+    commit(next)
     toast('Plan applied. Verify marks and volunteer agreements on site.')
   },
   undo: () => {
@@ -1132,6 +1250,7 @@ document.addEventListener('click', (e) => {
     policy = { fixed: false, limit: Infinity }
     commit(fresh(examples[+a.at(-1)]))
   } else if (a.startsWith('seat:')) pick(a.split(':')[1])
+  else if (a.startsWith('backup:')) backup(a.split(':')[1])
   else if (a.startsWith('assign:')) {
     const [, id, k] = a.split(':'),
       next = { ...state, suggested: state.suggested?.filter((s) => s !== id) }

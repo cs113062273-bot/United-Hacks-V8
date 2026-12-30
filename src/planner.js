@@ -19,6 +19,7 @@ export function solve(
     ],
     memo = new Map(),
     fixed = false,
+    sameOrder = false,
     limit = Infinity,
   } = {},
 ) {
@@ -87,6 +88,7 @@ export function solve(
       for (const x of a.offsets)
         for (const y of b.offsets) {
           if (Math.abs(x - y) < separation) continue
+          if (sameOrder && (x - y) * (startX - startY) < 0) continue
           count++
           const cost = Math.abs(x - startX) + Math.abs(y - startY)
           if (cost < move) {
@@ -150,6 +152,59 @@ export function reconsider(state, release) {
   if (!release) return state
   const retain = (id) => !state.suggested?.includes(id)
   return { ...state, held: state.held.filter(retain), stay: state.stay.filter(retain), suggested: [] }
+}
+
+// Freeze every ticket, empty place and wheelchair row. Recompute the exact
+// set of seats that must stay down at each pair of marks, without assuming
+// any of the original agreements will be available.
+export function backupOptions(state, room = layout(state.p), sameOrder = false) {
+  const { p, held, locked, stay } = state
+  if (!stay.length) return []
+  const options = []
+  for (const plan of solve(p, room, { held, locked, sameOrder })) {
+    if (plan.conflicts.length || plan.add.length) continue
+    const covered = stay.filter((id) => !plan.wait.includes(id))
+    if (!covered.length) continue
+    const reserve = plan.wait.filter((id) => !stay.includes(id)).sort(seatOrder)
+    options.push({
+      p: plan.p,
+      covered,
+      reserve,
+      required: plan.wait.slice().sort(seatOrder),
+      move: plan.move,
+    })
+  }
+  // A single set of marks can replace every covered agreement at once.
+  // Ties favor fewer new agreements, then less movement on stage.
+  return options.sort(
+    (a, b) =>
+      b.covered.length - a.covered.length || a.reserve.length - b.reserve.length || a.move - b.move,
+  )
+}
+
+// Declining is not the same as leaving a seat empty. The ticket stays
+// occupied and locked against future attempts to enlist the same seat.
+export function decline(state, id) {
+  if (!state.stay.includes(id)) throw Error('Expected an existing seated agreement')
+  return {
+    ...state,
+    up: true,
+    locked: [...state.locked, id].sort(seatOrder),
+    stay: state.stay.filter((s) => s !== id),
+    suggested: (state.suggested ?? []).filter((s) => s !== id),
+  }
+}
+
+export function activateBackup(state, id, option) {
+  if (!option.covered.includes(id)) throw Error('This alternative depends on the selected seat')
+  const next = decline(state, id)
+  const manual = next.stay.filter((s) => !next.suggested.includes(s))
+  const stay = [...new Set([...manual, ...option.required])].sort(seatOrder)
+  const suggested = [
+    ...next.suggested.filter((s) => next.held.includes(s)),
+    ...stay.filter((s) => !manual.includes(s)),
+  ]
+  return { ...next, p: option.p, stay, suggested }
 }
 export function applyPlan(state, plan) {
   const base = reconsider(state, plan.release)

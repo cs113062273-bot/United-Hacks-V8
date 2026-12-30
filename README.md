@@ -10,10 +10,11 @@ Can a wheelchair user still see the interpreter when the room stands up? Rowligh
 
 1. Select **Graduation hall** to start fresh. At E6, switch between **Seated** and **Standing**. Hover over D6 in the list of obstructions to find the guest blocking the speaker. Open **Seat view** to see the interpreter’s signing area.
 2. Choose **Find a clear view**. Moving the two stage marks keeps 71 of 72 places and needs 13 guests to stay seated. Rowlight also checks other wheelchair rows. Rows A and D keep all 72 places with 6 volunteers, and the pairs stay three rows apart.
-3. Set the volunteer limit to zero. The current rows need 9 empty seats, rows A and D need 5. Return to **No limit** and select **A and D**.
-4. Choose **Preview changes** to compare E6 and D6 side by side. Select either outlined area to see the obstruction map. Apply the plan and open **Rehearse this plan** to see which view fails first if guests are taller than planned.
-5. Reload **Graduation hall**, lock D6 and plan again. No stage marks clear every view, so Rowlight shows the seven of eight views it can save and the rows that would clear all of them.
-6. Export the crew sheet. It lists the moves, the seated volunteers each view depends on and what to do when one declines.
+3. Select **Preview A and D**. Compare E6 and D6 side by side. Click the speaker’s outline to trace a blocked ray from the original seat.
+4. Try **What if a volunteer stands?** Choose A6. Four standbys and a switch in stage order cover four withdrawals together. Keep the presenters in order and the best backup for A6 covers two. Try C6 to see where changing marks fails.
+5. Apply the primary plan. Export the crew sheet for the moves, seated agreements and backup marks. **Rehearse this plan** tests the first extra centimeter of height that breaks a view.
+
+Two other tests start from a fresh hall. Set volunteers to zero to compare 9 empty seats with 5. Lock D6 and try to keep the original rows. Only seven of eight views can be saved.
 
 ![Side-by-side views from E6 before the change and D6 with the proposed seating and stage marks](docs/review.png)
 

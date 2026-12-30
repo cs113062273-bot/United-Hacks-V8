@@ -1196,6 +1196,12 @@ select {
   #sheet h1 {
     font-size: 16pt;
   }
+  .fallback-sheet {
+    break-before: page;
+  }
+  #sheet h2 {
+    break-after: avoid;
+  }
   #sheet h2 {
     font-size: 11pt;
   }

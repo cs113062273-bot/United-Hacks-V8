@@ -124,7 +124,7 @@ export const height = (p, s, up) =>
 // Each clamp switch splits a convex quadratic into analytic subproblems.
 // Rise sweeps the head downward from H. Sway sweeps the whole body to both
 // sides, which moves the left clamp by -sway and the right clamp by +sway.
-export function overlaps(o, t, s, H, rise = 0, sway = 0) {
+export function overlaps(o, t, s, H, rise = 0, sway = 0, sample) {
   const dz = t.z - o.z,
     z = o.z - s.z
   const lo = (-z + 0.129) / dz,
@@ -150,7 +150,8 @@ export function overlaps(o, t, s, H, rise = 0, sway = 0) {
     // all possible centers, clamp against the lowest one instead.
     const low = head ? y + rise : y
     const cuts = [lo, hi]
-    for (const f of [-near / left, -far / right, -y / bottom, -low / top]) if (f > lo && f < hi) cuts.push(f)
+    for (const f of [-near / left, -far / right, -y / bottom, -low / top])
+      if (f > lo && f < hi) cuts.push(f)
     cuts.sort((a, b) => a - b)
     const rx = head ? 0.105 : 0.218,
       rz = head ? 0.105 : 0.129
@@ -169,7 +170,24 @@ export function overlaps(o, t, s, H, rise = 0, sway = 0) {
         B = sy / 0.135,
         C = dz / rz
       const f = Math.min(b, Math.max(a, -(X * A + Y * B + Z * C) / (A * A + B * B + C * C)))
-      if ((X + A * f) ** 2 + (Y + B * f) ** 2 + (Z + C * f) ** 2 <= 1 + 1e-10) return true
+      if ((X + A * f) ** 2 + (Y + B * f) ** 2 + (Z + C * f) ** 2 > 1 + 1e-10) continue
+      // Recover one feasible ray and body pose from the minimizing slice.
+      // The cone is a rectangle at f. Clamp the body center to that slice
+      // and the chosen point back to the allowed motion of the body.
+      if (sample) {
+        const clamp = (a, v, b) => Math.max(a, Math.min(b, v))
+        const px = clamp(o.x + left * f, s.x, o.x + right * f)
+        const py = head ? clamp(o.y + bottom * f, H - 0.135, o.y + top * f) : o.y + bottom * f
+        sample.part = head ? 'head' : 'torso'
+        sample.id = s.id
+        sample.x = clamp(s.x - sway, px, s.x + sway)
+        sample.shift = sample.x - s.x
+        sample.z = s.z
+        sample.height = head ? clamp(H - rise, py + 0.135, H) : H
+        sample.point = { x: px, y: py, z: o.z + f * dz }
+        sample.target = { x: o.x + (px - o.x) / f, y: o.y + (py - o.y) / f, z: t.z }
+      }
+      return true
     }
     return false
   }
@@ -179,8 +197,16 @@ export function overlaps(o, t, s, H, rise = 0, sway = 0) {
 export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
   const o = { x: seat.x, z: seat.z, y: eyeLevel(p, seat) }
   const crowd = room.seats.filter((s) => s.r < seat.r && !held.includes(s.id)).reverse()
-  const meets = (t, s) =>
-    overlaps(o, t, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin, s.bay ? 0 : p.sway)
+  const meets = (t, s, sample) =>
+    overlaps(
+      o,
+      t,
+      s,
+      height(p, s, up && !stay.includes(s.id)),
+      s.bay ? 0 : p.margin,
+      s.bay ? 0 : p.sway,
+      sample,
+    )
   const fields = targets(p).map((target) => {
     const blockers = crowd.filter((s) => meets(target, s))
     const counts = new Map(blockers.map((s) => [s.id, 0])),
@@ -198,7 +224,19 @@ export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
         for (const id of hits) counts.set(id, counts.get(id) + 1)
         rays.push({ t, hits })
       }
-    return { target, counts, rays, blocked: rays.filter((r) => r.hits.length).length }
+    const contacts = grid
+      ? blockers.map((s) => {
+          const sample = {}
+          meets(target, s, sample)
+          // Minimum movement of the presenter needed to put that point inside
+          // the face or signing area, rather than just the swept envelope.
+          const edge = target.w / 2 - p.drift
+          const dx = sample.target.x - target.x
+          sample.drift = Math.sign(dx) * Math.max(0, Math.abs(dx) - edge)
+          return sample
+        })
+      : []
+    return { target, counts, rays, contacts, blocked: rays.filter((r) => r.hits.length).length }
   })
   const ids = [...new Set(fields.flatMap((f) => [...f.counts.keys()]))]
   return { o, seat, fields, ids, clear: ids.length === 0 }

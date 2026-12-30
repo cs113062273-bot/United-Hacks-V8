@@ -2,7 +2,17 @@ import assert from 'node:assert/strict'
 import { availableParallelism } from 'node:os'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { examples, layout, targets, overlaps, height, inspect, eyeLevel, rowsOf } from './src/engine.js'
-import { solve, allocate, applyPlan, rowChoices, rowPlans, spread, rank, partial } from './src/planner.js'
+import {
+  solve,
+  allocate,
+  applyPlan,
+  rowChoices,
+  rowPlans,
+  spread,
+  rank,
+  partial,
+} from './src/planner.js'
+import { activateBackup, backupOptions, decline } from './src/planner.js'
 
 // A separate finite-segment test for one ray and one upright, fixed body.
 function crosses(o, t, s, H) {
@@ -97,6 +107,40 @@ function study(p, seed) {
     result.plans[name] = [plan.add.length, plan.wait.length]
   }
   result.rays = rays
+  const main = apply(p, plans['Movable marks and rows, volunteers'])
+  const options = backupOptions(main)
+  let rescued = 0,
+    reserve = 0
+  for (const id of main.stay) {
+    const failed = decline(main, id)
+    assert.ok(!clear(failed))
+    const hall = layout(main.p)
+    for (const r of inspect(main.p, hall, true, failed.held, 3, failed.stay))
+      for (const f of r.fields)
+        for (const hit of f.contacts) {
+          assert.equal(hit.id, id)
+          assert.ok(crosses(r.o, hit.target, hit, hit.height))
+          assert.ok(Math.abs(hit.shift) <= main.p.sway + 1e-9)
+          assert.ok(Math.abs(hit.drift) <= main.p.drift + 1e-9)
+          assert.ok(
+            Math.abs(hit.target.x - hit.drift - f.target.x) <= f.target.w / 2 - main.p.drift + 1e-9,
+          )
+          assert.ok(Math.abs(hit.target.y - f.target.y) <= f.target.h / 2 + 1e-9)
+          assert.ok(
+            hit.height >= main.p.standing - 1e-9 && hit.height <= main.p.standing + main.p.margin + 1e-9,
+          )
+        }
+    const best = options.find((q) => q.covered.includes(id))
+    if (!best) continue
+    const next = activateBackup(main, id, best)
+    assert.ok(clear(next) && next.locked.includes(id) && !next.stay.includes(id))
+    assert.deepEqual(next.held, main.held)
+    assert.deepEqual(rowsOf(next.p), rowsOf(main.p))
+    for (const standBy of best.reserve) assert.ok(!clear(decline(next, standBy)))
+    rescued++
+    reserve += best.reserve.length
+  }
+  result.backup = { cases: main.stay.length, rescued, reserve, one: options[0]?.covered.length ?? 0 }
   // Plan with no allowances, then add one source of movement at a time.
   const bare = { ...p, drift: 0, margin: 0, sway: 0 }
   const exact = apply(bare, solve(bare, room)[0])
@@ -154,6 +198,13 @@ if (!isMainThread) {
     [false, false, true],
   )
   assert.ok(overlaps(eye, point, body, 1.5, 0.06))
+  const witness = {}
+  assert.ok(overlaps(eye, point, body, 1.5, 0.06, 0, witness))
+  assert.ok(
+    witness.height > 1.44 &&
+      witness.height < 1.5 &&
+      crosses(eye, witness.target, witness, witness.height),
+  )
 
   const threads = Math.max(1, Math.min(8, availableParallelism() >> 1)),
     size = [...venues()].length
@@ -163,7 +214,9 @@ if (!isMainThread) {
       (_, k) =>
         new Promise((done, fail) => {
           const mine = Array.from({ length: size }, (_, i) => i).filter((i) => i % threads === k)
-          new Worker(new URL(import.meta.url), { workerData: mine }).on('message', done).on('error', fail)
+          new Worker(new URL(import.meta.url), { workerData: mine })
+            .on('message', done)
+            .on('error', fail)
         }),
     ),
   )
@@ -193,7 +246,12 @@ if (!isMainThread) {
       .filter((rows) => spread(rows) === gap)
       .map((pairs) => ({ pairs, plan: rowPlans(p, pairs, start(p), false)[0] }))
       .sort((a, b) => rank(a.plan, b.plan))
-    console.log({ gap, rows: best.pairs, empty: best.plan.add.length, volunteers: best.plan.wait.length })
+    console.log({
+      gap,
+      rows: best.pairs,
+      empty: best.plan.add.length,
+      volunteers: best.plan.wait.length,
+    })
   }
   // Compare the grouped search with every admissible pair of marks.
   for (const pairs of [rowsOf(p), [0, 0, 3, 3]]) {
@@ -201,7 +259,8 @@ if (!isMainThread) {
       hall = layout(q)
     const at = (index, x) => {
       const mark = index ? { signer: x / 100, speaker: 9 } : { speaker: x / 100, signer: 9 }
-      const ids = (up) => inspect({ ...q, ...mark }, hall, up, [], 0).flatMap((r) => [...r.fields[index].counts.keys()])
+      const ids = (up) =>
+        inspect({ ...q, ...mark }, hall, up, [], 0).flatMap((r) => [...r.fields[index].counts.keys()])
       return { x, down: ids(false), crowd: ids(true) }
     }
     const range = (n) => Array.from({ length: 2 * n + 1 }, (_, i) => i - n)
@@ -216,31 +275,99 @@ if (!isMainThread) {
         const down = new Set([...a.down, ...b.down])
         const crowd = new Set([...down, ...a.crowd, ...b.crowd])
         if ([...crowd].some((id) => hall.byId[id].bay || hall.byId[id].companion)) continue
-        const score = down.size * 1e6 + (crowd.size - down.size) * 1e3 + Math.abs(a.x + 90) + Math.abs(b.x - 240)
+        const score =
+          down.size * 1e6 + (crowd.size - down.size) * 1e3 + Math.abs(a.x + 90) + Math.abs(b.x - 240)
         if (!best || score < best.score) best = { score, speaker: a.x, signer: b.x }
       }
     const found = solve(q, hall),
       top = found[0]
-    assert.equal(tested, found.reduce((n, a) => n + a.count, 0))
+    assert.equal(
+      tested,
+      found.reduce((n, a) => n + a.count, 0),
+    )
     assert.equal(best.score, top.add.length * 1e6 + top.wait.length * 1e3 + Math.round(top.move * 100))
+    // Score every alternate placement directly from the two sets of
+    // obstruction IDs. No grouping or planner ranking in this reference.
+    const base = apply(q, top)
+    for (const sameOrder of [false, true]) {
+      const options = backupOptions(base, hall, sameOrder)
+      const reference = new Map()
+      const key = (n, k, m) => n * 1e6 + k * 1e3 + m
+      for (const a of speakers)
+        for (const b of signers) {
+          if (Math.abs(a.x - b.x) < 130) continue
+          if (sameOrder && (a.x - b.x) * (base.p.speaker - base.p.signer) < 0) continue
+          if ([...a.down, ...b.down].some((id) => !base.held.includes(id))) continue
+          const need = new Set([...a.crowd, ...b.crowd].filter((id) => !base.held.includes(id)))
+          if ([...need].some((id) => hall.byId[id].bay || hall.byId[id].companion)) continue
+          const extra = [...need].filter((id) => !base.stay.includes(id)).length
+          const move =
+            Math.abs(a.x - Math.round(base.p.speaker * 100)) +
+            Math.abs(b.x - Math.round(base.p.signer * 100))
+          const n = base.stay.filter((id) => need.has(id)).length
+          for (const id of base.stay)
+            if (!need.has(id)) {
+              const tag = id + '/' + extra
+              reference.set(tag, Math.min(reference.get(tag) ?? Infinity, key(n, extra, move)))
+            }
+        }
+      for (const id of base.stay)
+        for (let budget = 0; budget <= hall.seats.length; budget++) {
+          const expected = Math.min(
+            ...Array.from({ length: budget + 1 }, (_, k) => reference.get(id + '/' + k) ?? Infinity),
+          )
+          const got = options.find((x) => x.covered.includes(id) && x.reserve.length <= budget)
+          assert.equal(
+            got
+              ? key(
+                  base.stay.length - got.covered.length,
+                  got.reserve.length,
+                  Math.round(got.move * 100),
+                )
+              : Infinity,
+            expected,
+          )
+        }
+      if (pairs[0] === 0 && !sameOrder) {
+        assert.deepEqual(options[0].covered, ['A6', 'A8', 'B6', 'B8'])
+        assert.deepEqual(options[0].reserve, ['A5', 'A7', 'B5', 'B7'])
+        const manual = { ...base, suggested: base.suggested.filter((id) => id !== 'B6') }
+        assert.ok(activateBackup(manual, 'A6', options[0]).stay.includes('B6'))
+        assert.ok(backupOptions({ ...base, locked: ['A5'] }).every((o) => !o.required.includes('A5')))
+      }
+    }
     console.log({ rows: pairs, tested, groups: found.length, best })
   }
   for (const locked of [['D6'], ['D6', 'D7']]) {
     const base = { ...start(p), locked }
     assert.ok(solve(p, room, base).every((a) => a.conflicts.length))
     const some = partial(p, room, base, false, Infinity)
-    console.log({ locked, empty: some.add.length, volunteers: some.wait.length, lost: some.lost.map(([k]) => k) })
+    console.log({
+      locked,
+      empty: some.add.length,
+      volunteers: some.wait.length,
+      lost: some.lost.map(([k]) => k),
+    })
   }
   const eyes = [1.12, 1.25, 1.06, 1.22],
     mixed = solve({ ...p, eyes }, room)[0],
     old = apply(p, solve(p, room)[0])
-  console.log({ eyes, oldStillClear: clear({ ...old, p: { ...old.p, eyes } }), empty: mixed.add.length, volunteers: mixed.wait.length })
+  console.log({
+    eyes,
+    oldStillClear: clear({ ...old, p: { ...old.p, eyes } }),
+    empty: mixed.add.length,
+    volunteers: mixed.wait.length,
+  })
 
   const halls = (await work).flat()
   const names = Object.keys(halls.find((h) => Object.keys(h.plans).length === 6).plans)
   const common = halls.filter((h) => Object.keys(h.plans).length === 6)
   const sum = (list, f) => list.reduce((n, h) => n + f(h), 0)
   console.log({ halls: size, initiallyClear: sum(halls, (h) => h.initially), comparable: common.length })
+  console.log(
+    'Single volunteer withdrawals on row plans',
+    Object.fromEntries(Object.keys(halls[0].backup).map((k) => [k, sum(halls, (h) => h.backup[k])])),
+  )
   console.table(
     names.map((name) => ({
       strategy: name,

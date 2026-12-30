@@ -1,7 +1,7 @@
 import { inspect, firstObstruction, exposure, layout } from './engine'
-const share = (f) => (f.blocked < 7 ? 'under 1%' : Math.round((100 * f.blocked) / 625) + '%')
+import { backupOptions } from './planner'
 const view = (f) =>
-  `${[...f.counts.keys()].join(', ')} may hide ${share(f)} of the ${f.target.name === 'Speaker' ? 'speaker’s face' : 'signing area'} from ${f.seat}`
+  `${f.seat} · ${f.target.name} has ${f.blocked ? f.blocked + ' of 625 sample points' : 'an area between samples'} at risk from ${[...f.counts.keys()].join(', ')}`
 export function printSheet(state, room, escape, offset, draft) {
   const { p, held, stay, locked } = state
   const [down, up] = [false, true].map((posture) => inspect(p, room, posture, held, 0, stay))
@@ -19,12 +19,29 @@ export function printSheet(state, room, escape, offset, draft) {
   const describe = (f) => (f.counts.size ? [...f.counts.keys()].join(', ') : 'Clear')
   const unrestricted = inspect(p, room, true, held, 0, [])
   const watch = unrestricted.map((r) => r.ids.filter((id) => stay.includes(id)).join(', ') || '—')
+  const needed = stay.filter((id) => unrestricted.some((r) => r.ids.includes(id)))
+  const options = blocked.length ? [] : backupOptions(state, room)
+  function collect(list, seats) {
+    const remaining = new Set(seats),
+      matches = []
+    for (const option of list) {
+      const group = option.covered.filter((id) => remaining.has(id))
+      if (!group.length) continue
+      for (const id of group) remaining.delete(id)
+      matches.push({ group, option })
+    }
+    return { matches, remaining }
+  }
+  const { matches: alternatives, remaining: unresolved } = collect(options, needed)
+  const swap = (b) => (b.p.speaker - b.p.signer) * (p.speaker - p.signer) < 0
+  const swaps = alternatives.filter((x) => swap(x.option)).flatMap((x) => x.group)
+  const inOrder = swaps.length ? collect(backupOptions(state, room, true), swaps).matches : []
   const tasks = [
     moves.length &&
       'Move ' +
         moves.map(([a, b]) => `${a.id} + ${a.partner} to ${b.id} + ${b.partner}`).join(', ') +
         ' with the guests’ agreement. Ticket holders in the new places take the old ones.',
-    stay.length && 'Confirm seated volunteers at ' + stay.join(', ') + '. If one declines, keep that seat empty.',
+    stay.length && 'Confirm seated volunteers at ' + stay.join(', ') + '.',
     held.length && 'Keep ' + held.join(', ') + ' empty.',
     locked.length && 'Keep tickets at ' + locked.join(', ') + '.',
   ].filter(Boolean)
@@ -75,7 +92,26 @@ export function printSheet(state, room, escape, offset, draft) {
         ? `<p><b>If guests are taller than planned.</b> From +${risk.cm} cm, ${view(first)}.${later ? ` By +8 cm, ${view(later)}.` : ''}</p>`
         : ''
     }
-    <p>Planning simulation. Verify the aisle, stage marks, lighting, signing distance, physical obstructions and volunteer agreements before opening.</p>`
+    <p>Planning simulation. Verify the aisle, stage marks, lighting, signing distance, physical obstructions and volunteer agreements before opening.</p>
+    ${
+      needed.length && !blocked.length
+        ? `<section class="fallback-sheet">
+    <h1>${draft ? 'Draft / ' : ''}${escape(p.name)} · Volunteer backup</h1>
+    <p>If one volunteer cannot stay seated, keep their ticket. Choose one matching row. Confirm all new agreements and both marks before switching. Keep all empty seats and wheelchair rows. Do not combine alternatives.</p>
+    ${
+      alternatives.length
+        ? `<h2>Alternative stage marks</h2>
+    <p>Measure from center, facing the stage. Speaker 0.91 m from the lip, interpreter 0.73 m. Maintain ±${Math.round(p.drift * 100)} cm allowance.</p>
+    <table><thead><tr><th>If one stands</th><th>Order</th><th>Speaker</th><th>Interpreter</th><th>New requests</th><th>Still required</th></tr></thead>
+    <tbody>${[...alternatives, ...inOrder].map(({ group, option: b }) => `<tr><td><b>${group.join(', ')}</b></td><td>${swap(b) ? 'Swap' : 'Keep'}</td><td>${offset(b.p.speaker)}</td><td>${offset(b.p.signer)}</td><td>${b.reserve.join(', ') || 'None'}</td><td>${b.required.filter((id) => stay.includes(id)).join(', ') || 'None'}</td></tr>`).join('')}</tbody></table>`
+        : ''
+    }
+    ${unresolved.size ? `<p><b>No replacement marks for ${[...unresolved].join(', ')}.</b> Lock the affected ticket, replan and check all views before using the new assignments.</p>` : ''}
+    <h2>Which view is at risk?</h2>
+    <table><thead><tr><th>Volunteer</th><th>Wheelchair space and target</th></tr></thead><tbody>
+    ${needed.map((id) => `<tr><td>${id}</td><td>${unrestricted.flatMap((r) => r.fields.filter((f) => f.counts.has(id)).map((f) => r.seat.id + ' · ' + f.target.name)).join(', ')}</td></tr>`).join('')}</tbody></table></section>`
+        : ''
+    }`
   document.querySelector('#sheet')?.remove()
   document.body.append(sheet)
 }

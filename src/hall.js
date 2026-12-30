@@ -364,7 +364,8 @@ export class Hall {
       cyl(color, m.x, m.y, m.z, r, v.length(), r, rot.x, rot.y, rot.z)
     }
     for (const [i, f] of report.fields.entries()) {
-      const { x, z } = f.target
+      const { z } = f.target
+      const x = f.target.x + (report.pose?.role === i ? report.pose.drift : 0)
       const coat = i ? 0x202d45 : 0x395fba,
         skin = i ? 0xc98862 : 0xe0a47a
       blob(x, deck + 0.01, z, 1, 0.73)
@@ -434,7 +435,8 @@ export class Hall {
                 ? 0x7792c9
                 : 0x4e6385
       blob(x, 0.015, z, 0.97, 1.06)
-      const H = height(p, s, up && !volunteer)
+      const witness = report.pose?.id === id ? report.pose : null
+      const H = witness?.height ?? height(p, s, up && !volunteer)
       const top = (this.tops[id] = !empty && !chosen && (block || this.full) ? H : 1)
       item('hit', 0xffffff, x, top / 2, z, bay ? 0.95 : 0.54, top, 0.48)
       if (!bay) {
@@ -463,6 +465,7 @@ export class Hall {
         }
       }
       if (!empty && !chosen) {
+        const x = witness?.x ?? s.x
         const group = block ? scene : eyeOnly
         const hue = (s.r * 11 + Number(id.slice(1))) % 4
         const col = block
@@ -591,7 +594,7 @@ export class Hall {
             Math.hypot(a.t.x - f.target.x, a.t.y - f.target.y) -
             Math.hypot(b.t.x - f.target.x, b.t.y - f.target.y),
         )[0]
-      const point = sample?.t ?? f.target
+      const point = sample?.t ?? f.contacts?.[0]?.target ?? f.target
       const a = vec(origin.x, origin.y, origin.z),
         b = vec(point.x, point.y, point.z)
       const color = f.counts.size ? 0xff6700 : 0x00936d
@@ -610,8 +613,8 @@ export class Hall {
     this.renderer.shadowMap.needsUpdate = true
     this.queue(true)
   }
-  compare(views) {
-    const frame = document.querySelector('.compare-photo')
+  compare(views, root = document.querySelector('#twins')) {
+    const frame = root.querySelector('.compare-photo')
     if (!frame.clientHeight || !frame.clientWidth) return
     const aspect = frame.clientWidth / frame.clientHeight
     const bounds = views.map(({ report }) => {
@@ -635,7 +638,7 @@ export class Hall {
     this.comparisonFov = Math.max(23, ...bounds)
     views.forEach(({ data, room, report }, i) => {
       this.update(data, room, report, 'compare')
-      this.draw(document.querySelectorAll('.compare-pane')[i])
+      this.draw(root.querySelectorAll('.compare-pane')[i])
     })
   }
   draw(panel) {
@@ -719,6 +722,13 @@ export class Hall {
       panel.querySelectorAll('.frame').forEach((element, i) => {
         element.style.cssText = outline(report.fields[i].target)
       })
+      const dot = panel.querySelector('.impact-point')
+      if (dot && report.pose) {
+        const { x, y, z } = report.pose.point
+        const v = vec(x, y, z).project(eye)
+        dot.style.left = (1 + v.x) * 50 + '%'
+        dot.style.top = (1 - v.y) * 50 + '%'
+      }
       return
     }
     if (this.refresh && thumb.isConnected) {
@@ -759,7 +769,9 @@ export class Hall {
     r.setClearColor(0xffffff, 0)
     r.render(scene, cam)
     const cast = document.querySelector('#cast')
-    const anchors = report.fields.map(({ target: t }, i) => vec(t.x, t.y + (i ? 0.23 : 0), t.z).project(cam))
+    const anchors = report.fields.map(({ target: t }, i) =>
+      vec(t.x, t.y + (i ? 0.23 : 0), t.z).project(cam),
+    )
     Array.from(cast.children).forEach((label, i) => {
       const v = anchors[i]
       const side = anchors[0].x <= anchors[1].x === (i === 0) ? -1 : 1
