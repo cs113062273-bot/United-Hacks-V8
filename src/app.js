@@ -38,8 +38,8 @@ import {
   Move3d,
 } from 'lucide'
 import { Hall } from './hall'
-import { layout, examples, limits, inspect } from './engine'
-import { solve, applyPlan, allocate } from './planner'
+import { layout, examples, limits, inspect, firstObstruction } from './engine'
+import { solve, applyPlan, allocate, reconsider } from './planner'
 import { printSheet } from './sheet'
 const icons = {
   ChevronDown,
@@ -124,7 +124,7 @@ function restore(data) {
       !Number.isFinite(p[key]) ||
       p[key] < a ||
       p[key] > b ||
-      (step === 1 && !Number.isInteger(p[key]))
+      Math.abs(p[key] / step - Math.round(p[key] / step)) > 1e-6
     )
       throw Error()
   if (Math.abs(p.speaker - p.signer) + 1e-9 < 1.1 + 2 * p.drift || !validPairs(p)) throw Error()
@@ -146,7 +146,21 @@ function restore(data) {
       seen.add(id)
     }
   }
-  return { p, bay: data.bay, up: data.up, locked: data.locked, stay: data.stay, held: data.held }
+  const suggested = data.suggested ?? []
+  if (
+    !Array.isArray(suggested) ||
+    !suggested.every((id) => data.held.includes(id) || data.stay.includes(id))
+  )
+    throw Error()
+  return {
+    p,
+    bay: data.bay,
+    up: data.up,
+    locked: data.locked,
+    stay: data.stay,
+    held: data.held,
+    suggested,
+  }
 }
 let error = false
 try {
@@ -170,7 +184,7 @@ const current = () =>
   !preview
     ? state
     : before
-      ? { ...state, p: { ...state.p, drift: plan.p.drift } }
+      ? { ...state, p: { ...state.p, drift: plan.p.drift, margin: plan.p.margin } }
       : applyPlan(state, plan)
 const offset = (x) => (x === 0 ? 'Center' : Math.abs(x).toFixed(2) + ' m ' + (x > 0 ? 'right' : 'left'))
 const pos = (x) => (x > 0 ? '+' + x.toFixed(2) : x.toFixed(2))
@@ -296,10 +310,12 @@ function render() {
         ? ''
         : ids.length
           ? `<div class="note">${icon('focus')}<div>${ids.length} obstructing seat${ids.length === 1 ? '' : 's'}<div class="chips">${ids.map((id) => button('seat:' + id, id)).join('')}</div></div></div>`
-          : `<p class="success">${icon('check-circle-2')} Both targets are clear from ${seat.id}.</p>${stay.length ? button('agreements', icon('users') + 'Check ' + stay.length + ' seated agreement' + (stay.length === 1 ? '' : 's'), 'border wide agreements') : ''}`
+          : good === 4
+            ? button('agreements', icon('users') + 'Rehearse this plan', 'border wide agreements')
+            : `<p class="success">Both targets are clear from ${seat.id}.</p>`
     }
   </div><div class="actions">
-    <div class="row" role="status"><strong>${good} of 4 spaces clear</strong><span class="subtle">Both postures</span></div>
+    <div class="row" role="status"><strong>${good} of 4 spaces clear</strong><span class="subtle">Both · height +${Math.round(p.margin * 100)} cm</span></div>
     ${
       preview
         ? button('apply', icon('check') + 'Apply changes', 'primary wide')
@@ -354,10 +370,14 @@ function floor(data) {
 }
 function changes() {
   const { p, add, wait } = plan
+  const released = plan.release
+    ? state.suggested.filter((id) => !add.includes(id) && !wait.includes(id))
+    : []
   return `<div class="summary"><h2>${before ? 'Proposed changes' : 'Floor crew instructions'}</h2>
     <p>Speaker <b>${offset(p.speaker)}</b> · Interpreter <b>${offset(p.signer)}</b> of center</p>
-    ${p.drift ? `<p>Allow ±${Math.round(p.drift * 100)} cm of stage movement.</p>` : ''}
+    ${p.drift || p.margin ? `<p>Stage ±${Math.round(p.drift * 100)} cm · Crowd +${Math.round(p.margin * 100)} cm</p>` : ''}
     ${wait.length ? `<p>Stay seated by agreement <b>${wait.join(', ')}</b></p>` : ''}
+    ${released.length ? `<p>Return to standard <b>${released.join(', ')}</b></p>` : ''}
     <p>${add.length ? `Keep empty <b>${add.join(', ')}</b>` : 'No new empty seats needed.'}</p></div>`
 }
 function open(title, body, cls = '') {
@@ -426,49 +446,97 @@ function pick(id) {
       .join('')}`,
   )
 }
-function propose(drift = state.p.drift) {
+function propose(drift = state.p.drift, margin = state.p.margin, release = false) {
   const p = { ...state.p, drift }
-  const candidates = solve(p, room, { ...state, fixed: policy.fixed })
-  const cap = candidates[0].wait.length
+  const base = reconsider(state, release)
+  const levels = [...new Set([0, 0.02, 0.05, 0.08, state.p.margin, margin])].sort((a, b) => a - b)
+  const variants = levels.map((level) =>
+    solve({ ...p, margin: level }, room, { ...base, fixed: policy.fixed }),
+  )
+  const cap = Math.max(0, ...variants.map((v) => (v[0].conflicts.length ? 0 : v[0].wait.length)))
   const needed = Math.min(cap, policy.limit)
   const count = (list) => list.reduce((total, a) => total + a.count, 0).toLocaleString('en-US')
-  const options = candidates.filter((c) => !c.conflicts.length)
   const steps = [...new Set([0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, drift])].sort((a, b) => a - b)
   open(
     'Plan for all four spaces',
-    `<p>Keep companions together and check both targets when the audience sits and stands.</p>
+    `<div class="choices">
+    <section>
+    <h2>Stage and seating</h2>
     <label class="toggle"><input type="checkbox" id="flex" ${!policy.fixed ? 'checked' : ''}>Allow new stage marks</label>
     <label class="toggle">Movement per mark<select id="drift">${steps.map((d) => `<option value="${d}" ${d === drift ? 'selected' : ''} ${Math.abs(p.speaker - p.signer) + 1e-9 < 1.1 + 2 * d ? 'disabled' : ''}>${d ? '±' + Math.round(d * 100) + ' cm' : 'Stand still'}</option>`).join('')}</select></label>
+    ${state.suggested?.length ? `<label class="toggle"><input type="checkbox" id="release" ${release ? 'checked' : ''}>Reassign ${state.suggested.length} prior suggestions</label>` : ''}
     ${
-      cap && options.length
+      cap
         ? `<label class="toggle" for="vol">New volunteers available <b id="volcount">${needed}</b></label>
     <input type="range" id="vol" min="0" max="${cap}" step="1" value="${needed}">
-    <div class="row subtle"><span>None</span><span>${cap} for maximum capacity</span></div>`
+    <div class="row subtle"><span>None</span><span>${cap} available</span></div>`
         : ''
     }
+    <p class="small">Manual assignments stay fixed. All four wheelchair spaces and seated companions stay together.</p>
+    </section>
+    <section>
+    <h2>Extra crowd height</h2>
+    <p class="small">Allow each seated or standing guest to be up to this much taller. Compare the cost in seats.</p>
+    <div class="bands" role="group" aria-label="Height buffer">
+    <div><span>Buffer</span><span>Places kept</span><span>New volunteers</span></div>
+    ${levels.map((m, i) => `<button data-band="${i}"><b>+${Math.round(m * 100)} cm</b><span></span><span></span></button>`).join('')}</div>
+    </section></div>
     <div class="proposal" aria-live="polite"></div>
-    <p class="small">${count(options)} of ${count(candidates)} stage layouts feasible. Ranked by fewest empty seats, then fewest volunteers, then least movement.</p>
-    ${options.length ? button('review', 'Preview changes' + icon('arrow-right'), 'primary wide') : button('showplan', 'Review seats', 'border wide')}`,
+    <div class="decision"><p class="small" id="combos"></p>
+    ${button('review', 'Preview changes' + icon('arrow-right'), 'primary')}${button('showplan', 'Review seats', 'border')}</div>`,
     'planning',
   )
   function quote() {
-    const plans = allocate(candidates, policy.limit)
-    const best = (plan = plans[0])
-    const noMove = plans.find((a) => a.move === 0 && !a.conflicts.length)
+    const rows = variants.map((set) => allocate(set, policy.limit))
+    const kept = room.seats.length - base.held.length
+    document.querySelectorAll('[data-band]').forEach((el, i) => {
+      const result = rows[i][0],
+        bad = result.conflicts.length
+      el.setAttribute('aria-pressed', String(levels[i] === margin))
+      el.children[1].textContent = bad ? 'Blocked' : kept - result.add.length
+      el.children[2].textContent = bad ? '—' : result.wait.length
+    })
+    const plans = rows[levels.indexOf(margin)]
+    const best = plans[0]
+    plan = { ...best, release }
+    const options = plans.filter((a) => !a.conflicts.length)
+    const noMove = options.find((a) => !a.move)
     const distance = Math.max(
       ...room.bays.map((b) => Math.hypot(Math.abs(best.p.signer - b.x) + drift, b.z + 0.73)),
     )
+    const empty = best.add.length
+    const noCost = rows.findLastIndex(
+      (row) =>
+        !row[0].conflicts.length &&
+        row[0].add.length === empty &&
+        row[0].wait.length <= best.wait.length,
+    )
+    const bump = levels[noCost]
     $('.proposal').innerHTML = options.length
-      ? `<h2>${best.add.length ? 'Hold ' + best.add.length + ' seat' + (best.add.length === 1 ? '' : 's') + ' empty' : 'Keep all ' + (room.seats.length - state.held.length) + ' available places'}</h2>
-    <p>${best.wait.length ? best.wait.length + ' new seated volunteer' + (best.wait.length === 1 ? '' : 's') + ' needed.' : 'No new seated volunteers needed.'}
-    ${best.move ? ' Reposition ' + [best.p.speaker !== p.speaker ? 'the speaker' : '', best.p.signer !== p.signer ? 'the interpreter' : ''].filter(Boolean).join(' and ') + '.' : ' Stage marks stay in place.'}</p>
-    <div class="row">Speaker <b>${offset(best.p.speaker)}</b></div>
-    <div class="row">Interpreter <b>${offset(best.p.signer)}</b></div>
-    ${noMove && best.move ? `<p>With the current marks, leave ${noMove.add.length} empty and seat ${noMove.wait.length} volunteers.</p>` : ''}
-    ${distance > 10 ? `<p class="far">Up to ${distance.toFixed(1)} m from the interpreter. Check signing distance on site.</p>` : ''}`
-      : `<h2>Protected seats block every option</h2><p>Closest plan still conflicts with ${best.conflicts.join(', ')}. Review locks or edit the venue.</p>`
+      ? `<div><h2>${empty ? 'Hold ' + empty + ' seat' + (empty === 1 ? '' : 's') + ' empty' : 'Keep all ' + kept + ' available places'}</h2>
+      <p>${best.wait.length} new seated volunteer${best.wait.length === 1 ? '' : 's'} · +${Math.round(margin * 100)} cm height buffer</p>
+      ${noMove && best.move ? `<p>Original marks need ${noMove.add.length} empty seats and ${noMove.wait.length} volunteers.</p>` : ''}
+      ${bump > margin ? `<p class="upgrade">+${Math.round(bump * 100)} cm is possible with the same capacity and no extra volunteers.</p>` : ''}
+      ${distance > 10 ? `<p class="far">Up to ${distance.toFixed(1)} m from the interpreter. Check distance on site.</p>` : ''}</div>
+      <div class="marks"><div class="row">Speaker <b>${offset(best.p.speaker)}</b></div><div class="row">Interpreter <b>${offset(best.p.signer)}</b></div></div>`
+      : `<div><h2>Protected seats block every option</h2><p>Closest plan still conflicts with ${best.conflicts.join(', ')}. Review assignments or edit the venue.</p></div>`
+    $('#combos').textContent =
+      count(options) +
+      ' of ' +
+      count(plans) +
+      ' layouts feasible. Ranked by fewest empty seats, then volunteers, then movement.'
+    for (const action of ['review', 'showplan'])
+      dialog.querySelector('[data-action="' + action + '"]').hidden =
+        (action === 'review') !== !!options.length
   }
   quote()
+  document.querySelectorAll('[data-band]').forEach(
+    (el, i) =>
+      (el.onclick = () => {
+        margin = levels[i]
+        quote()
+      }),
+  )
   if ($('#vol'))
     $('#vol').oninput = (e) => {
       policy.limit = +e.target.value
@@ -477,13 +545,59 @@ function propose(drift = state.p.drift) {
     }
   $('#flex').onchange = () => {
     policy.fixed = !policy.fixed
-    propose(drift)
+    propose(drift, margin, release)
     $('#flex').focus()
   }
   $('#drift').onchange = (e) => {
-    propose(+e.target.value)
+    propose(+e.target.value, margin, release)
     $('#drift').focus()
   }
+  if ($('#release'))
+    $('#release').onchange = (e) => {
+      propose(drift, margin, e.target.checked)
+      $('#release').focus()
+    }
+}
+function rehearse() {
+  const { p, held, stay } = state
+  const risk = firstObstruction(state, room)
+  const margin = Math.round(p.margin * 100)
+  const initial = risk?.cm ?? 12
+  open(
+    'Rehearse this plan',
+    `<p>Keep seats and marks fixed. Test both postures in 1 cm steps above the entered heights.</p>
+    <div class="rehearsal"><h2>${risk ? 'First obstruction at +' + risk.cm + ' cm' : 'Clear through +12 cm'}</h2>
+    <p>Planned buffer +${margin} cm. ${risk ? 'All spaces clear through +' + (risk.cm - 1) + ' cm.' : 'No contact in the tested range.'}</p>
+    <label class="row" for="stress">Test extra height <strong id="cm"></strong></label>
+    <input type="range" min="0" max="12" value="${initial}" id="stress">
+    <div class="row subtle"><span>Entered height</span><span>+12 cm</span></div></div>
+    <div id="weakest" aria-live="polite"></div>
+    ${stay.length ? `<h2>Seated agreements</h2><p>Choose a seat to see what happens if its occupant stands.</p><div class="chips">${stay.map((id) => button('seat:' + id, id)).join('')}</div>` : ''}
+    <button id="replan" class="primary wide">Compare other plans</button>`,
+    'drill',
+  )
+  function showRisk() {
+    const cm = +$('#stress').value
+    $('#cm').textContent = '+' + cm + ' cm'
+    const q = { ...p, margin: cm / 100 }
+    const risks = [true, false].flatMap((up) =>
+      inspect(q, room, up, held, 25, stay).flatMap((r) =>
+        r.fields.filter((f) => f.counts.size).map((f) => ({ ...f, seat: r.seat.id, up })),
+      ),
+    )
+    const worst = risks.sort((a, b) => b.blocked - a.blocked)[0]
+    const affected = new Set(risks.map((r) => r.seat))
+    $('#weakest').innerHTML = !worst
+      ? '<p class="success">Both targets remain clear from all four spaces.</p>'
+      : `<div class="exposure"><div class="sample" aria-hidden="true">${worst.rays.map((r) => `<i class="${r.hits.length ? 'hit' : ''}"></i>`).join('')}</div>
+      <div><h2>${worst.seat} · ${worst.target.name}</h2><p>${worst.up ? 'Standing' : 'Seated'} audience · blocked by ${[...worst.counts.keys()].join(', ')}</p>
+      <p>${worst.blocked ? worst.blocked + ' of 625 points blocked in the most affected view.' : 'Edge contact between sample points.'}</p>
+      <p class="small">Spaces affected · ${[...affected].join(', ')}</p></div></div>`
+    $('#replan').textContent = 'Compare plans at +' + cm + ' cm'
+  }
+  $('#stress').oninput = showRisk
+  showRisk()
+  $('#replan').onclick = () => propose(p.drift, +$('#stress').value / 100, false)
 }
 function validPairs(p) {
   const v = p.pairs
@@ -569,16 +683,13 @@ function details(i) {
     f.target.name + ' from ' + report.seat.id,
     `<p>${f.counts.size ? 'Blocked by ' + [...f.counts.keys()].join(', ') : 'Full target clear'} in the current posture.</p>
     <div class="matrix">${f.rays.map((r) => `<span class="${r.hits.length ? 'blocked' : ''}" title="${r.hits.join(', ') || 'Clear'}"></span>`).join('')}</div>
+    ${f.counts.size && !f.blocked ? '<p class="far">An obstruction falls between the sample points. The full rectangle fails the check.</p>' : ''}
     <p>${f.rays.length - f.blocked} of ${f.rays.length} sampled points visible. Orange points show where the view is interrupted.</p>
     <p class="small">The planner checks the entire ${(f.target.w * 100).toFixed(0)} × ${(f.target.h * 100).toFixed(0)} cm rectangle, including the gaps between samples.</p>${button('showplan', 'Locate seats', 'border wide')}`,
   )
 }
 const actions = {
-  agreements: () =>
-    open(
-      'Seated agreements',
-      `<p>Choose a volunteer’s seat to see who would lose a sightline if they stand. If the guest cannot commit, lock their ticket and replan.</p><div class="chips">${state.stay.map((id) => button('seat:' + id, id)).join('')}</div>`,
-    ),
+  agreements: rehearse,
   close,
   edit,
   heights,
@@ -647,12 +758,12 @@ const actions = {
   method: () =>
     open(
       'How the check works',
-      `<p>The model tests every line from one eye point to the speaker’s face and the interpreter’s signing area. Select either target for a sampled obstruction map.</p><p>Each spectator uses an elliptical torso and an ellipsoid head. Orange seats cross at least one sightline. The planner tests both postures, keeping wheelchair spaces and companions seated.</p><p>Seat spacing is ${Math.round(current().p.spacing * 100)} cm. The first row starts ${current().p.front.toFixed(2)} m from the stage. Stage drift widens each target to include horizontal movement in both directions. The speaker and interpreter stand 91 and 73 cm behind its edge. We test 1 cm steps and group positions with the same obstructions.</p><p>Use this as a planning simulation. Check actual heights, fixed obstacles, routes, lighting and signing distance on site. The <a href="https://www.ungeneva.org/sites/default/files/2023-01/Sign-language-interpretation.pdf" target="_blank" rel="noopener">UN guide</a> suggests about 10 m maximum. A clear line alone cannot establish readability or legal compliance.</p>`,
+      `<p>The model tests every line from one eye point to the speaker’s face and the interpreter’s signing area. Select either target for a sampled obstruction map.</p><p>Each spectator uses an elliptical torso and an ellipsoid head. Orange seats cross at least one sightline. The planner tests both postures, keeping wheelchair spaces and companions seated.</p><p>Seat spacing is ${Math.round(current().p.spacing * 100)} cm. The first row starts ${current().p.front.toFixed(2)} m from the stage. The height buffer covers each non-wheelchair spectator from their entered height to that height plus the buffer. The 3D view shows the upper end. Stage drift widens each target to include horizontal movement in both directions. The speaker and interpreter stand 91 and 73 cm behind its edge. We test 1 cm steps and group positions with the same obstructions.</p><p>Use this as a planning simulation. Check actual heights, fixed obstacles, routes, lighting and signing distance on site. The <a href="https://www.ungeneva.org/sites/default/files/2023-01/Sign-language-interpretation.pdf" target="_blank" rel="noopener">UN guide</a> suggests about 10 m maximum. A clear line alone cannot establish readability or legal compliance.</p>`,
     ),
   export: () =>
     open(
       'Export plan',
-      `<p>${escape(state.p.name)} · ${room.seats.length - state.held.length} places including 4 wheelchair spaces</p>
+      `${[true, false].some((up) => inspect(state.p, room, up, state.held, 0, state.stay).some((r) => !r.clear)) ? '<p class="far">Unresolved sightlines. The crew sheet will identify blocked spaces.</p>' : ''}<p>${escape(state.p.name)} · ${room.seats.length - state.held.length} places including 4 wheelchair spaces</p>
     ${button('print', icon('printer') + 'Print crew sheet / Save PDF', 'option')}
     ${button('save', icon('file-down') + 'Download editable plan', 'option')}
     ${location.protocol === 'file:' ? '' : button('copy', icon('copy') + 'Copy view link', 'option')}
@@ -701,7 +812,7 @@ document.addEventListener('click', (e) => {
   } else if (a.startsWith('seat:')) pick(a.split(':')[1])
   else if (a.startsWith('assign:')) {
     const [, id, k] = a.split(':'),
-      next = { ...state }
+      next = { ...state, suggested: state.suggested?.filter((s) => s !== id) }
     for (const field of ['held', 'locked', 'stay'])
       next[field] =
         field === k

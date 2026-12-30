@@ -716,7 +716,7 @@ input[type='checkbox'] {
   margin: 0 0 0 auto;
 }
 .planning {
-  width: 490px;
+  width: 804px;
 }
 .planning .toggle {
   padding: 5px 0;
@@ -790,6 +790,157 @@ input[type='checkbox'] {
   width: 100%;
   margin: 3px 0;
   cursor: pointer;
+}
+.planning .heading {
+  margin-bottom: 22px;
+}
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1.13fr;
+  gap: 28px;
+}
+.choices section + section {
+  padding-left: 23px;
+  border-left: 1px solid var(--line);
+}
+.choices h2 {
+  font-size: 17px;
+  margin-bottom: 9px;
+}
+.choices .small {
+  margin: 7px 0 9px;
+}
+.choices .toggle {
+  min-height: 37px;
+}
+.bands {
+  display: grid;
+  gap: 4px;
+}
+.bands > div,
+.bands button {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  align-items: center;
+  text-align: right;
+  gap: 6px;
+  padding: 7px 10px;
+}
+.bands > div {
+  font-size: 12px;
+  color: var(--sub);
+  padding-block: 2px;
+}
+.bands > :is(button, div) > :first-child {
+  text-align: left;
+}
+.bands button {
+  background: #f6f8fc;
+  font-variant-numeric: tabular-nums;
+}
+.bands button:hover {
+  background: #e9efff;
+}
+.bands button[aria-pressed='true'] {
+  border-color: var(--blue);
+  color: #204bcf;
+  background: #ecf2ff;
+}
+.bands button[aria-pressed='true'] b:after {
+  content: ' ✓';
+}
+.planning .proposal,
+.decision {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.planning .proposal {
+  margin: 20px 0 14px;
+  padding: 16px 20px;
+}
+.planning .proposal p {
+  margin: 3px 0 0;
+}
+.marks {
+  width: 238px;
+  flex-shrink: 0;
+}
+.upgrade {
+  color: var(--green);
+}
+.decision p {
+  margin: 0;
+  max-width: 450px;
+}
+.decision button {
+  min-height: 44px;
+}
+button[hidden] {
+  display: none;
+}
+.rehearsal {
+  padding: 16px;
+  border-radius: 12px;
+  background: #eff4ff;
+  font-size: 14px;
+  margin: 14px 0;
+}
+.rehearsal p {
+  margin: 6px 0;
+}
+.rehearsal div {
+  margin: 6px 0;
+}
+.drill {
+  width: 510px;
+}
+.drill p {
+  margin: 6px 0 10px;
+  font-size: 14px;
+}
+.drill .chips button {
+  color: #244eaf;
+  background: #f1f5ff;
+  border-color: #ccdbfa;
+}
+#stress {
+  width: 100%;
+  accent-color: var(--blue);
+  margin: 6px 0;
+  cursor: pointer;
+}
+#cm {
+  color: var(--blue);
+}
+#weakest {
+  margin-bottom: 17px;
+}
+.exposure {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+.exposure p {
+  margin: 4px 0;
+}
+.sample {
+  display: grid;
+  grid-template-columns: repeat(25, 1fr);
+  flex: 0 0 125px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.sample i {
+  height: 5px;
+  background: #c3e7de;
+}
+.sample .hit {
+  background: #cc4a09;
+}
+#replan {
+  margin-top: 18px;
 }
 #volcount {
   margin-left: auto;

@@ -6,11 +6,11 @@ Can a wheelchair user still see the interpreter when the room stands up? Rowligh
 
 ## Try a standing ovation
 
-1. Open **Seat view** at E6 in Graduation hall. Switch between seated and standing. Select the interpreter to see which parts of the signing area disappear.
-2. Choose **Find a clear view**. Keep ±10 cm of movement and try zero volunteers. Moving the marks reduces empty places from 14 to 9. With 11 volunteers, all 72 places can remain available in this model.
-3. Preview **Before** and **Proposed**. Apply, check what happens if D6 stands, then export a crew sheet. Confirm the plan on site with the people using it.
+1. Select **Graduation hall** from the venue menu to load a fresh example. Open **Seat view** at E6. Switch between seated and standing. Select the interpreter to see which parts of the signing area disappear.
+2. Choose **Find a clear view**. Keep ±10 cm of movement and try zero volunteers. Moving the marks reduces empty places from 14 to 9. Move the volunteer slider back to the maximum. Compare extra crowd heights. At +2 cm, the plan keeps 71 places with 12 seated volunteers. Zero extra height keeps 72 with 11.
+3. Select **+2 cm** and preview **Before** and **Proposed**. Apply and open **Rehearse this plan**. Try +3 cm to see why the crew should check E7 first. Select D6 to see who depends on that guest staying seated, then export a crew sheet. Confirm the plan on site with the people using it.
 
-![View from E6 after shifting both stage marks and assigning seated volunteers](docs/review.png)
+![View from E6 after shifting the interpreter and assigning seated volunteers](docs/review.png)
 
 ## Run locally
 

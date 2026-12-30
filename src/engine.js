@@ -14,7 +14,7 @@ export const examples = [
     eye: 1.16,
     standing: 1.76,
     seated: 1.34,
-    margin: 0,
+    margin: 0.02,
   },
   {
     name: 'Community theatre',
@@ -65,7 +65,7 @@ export const limits = {
   eye: [1, 1.45, 0.01, 'Default eye level'],
   standing: [1.55, 2.1, 0.01, 'Standing height'],
   seated: [1.2, 1.54, 0.01, 'Seated height'],
-  margin: [0, 0.12, 0.01, 'Extra crowd height'],
+  margin: [0, 0.12, 0.01, 'Height buffer'],
 }
 export function layout(p) {
   const extra = 0.99 - p.spacing
@@ -111,7 +111,7 @@ export function targets(p) {
 }
 // A head ellipsoid above a vertical elliptic shoulder/torso envelope.
 // Exact finite-segment intersections, including grazing hits.
-export function crosses(o, t, s, H) {
+export function crosses(o, t, s, H, rise = 0) {
   const x = o.x - s.x,
     z = o.z - s.z,
     u = t.x - o.x,
@@ -121,6 +121,22 @@ export function crosses(o, t, s, H) {
     b = x * u + z * v
   const h = o.y - H + 0.135,
     k = (0.105 / 0.135) ** 2
+  // The swept head is the union of the two end ellipsoids and a cylinder
+  // joining their centers. Test the cylinder only where the ray spans that band.
+  if (rise > 0) {
+    const low = h + rise
+    const f0 = Math.max(0, Math.min(1, -(b + k * low * d) / (a + k * d * d)))
+    if ((x + u * f0) ** 2 + (z + v * f0) ** 2 + k * (low + d * f0) ** 2 <= 0.105 ** 2) return true
+    const near = d === 0 ? 0 : Math.max(0, Math.min(-low / d, -h / d))
+    const far = d === 0 ? 1 : Math.min(1, Math.max(-low / d, -h / d))
+    const foot = Math.min(far, Math.max(near, -b / a))
+    if (
+      near <= far &&
+      (d !== 0 || (low >= 0 && h <= 0)) &&
+      (x + u * foot) ** 2 + (z + v * foot) ** 2 <= 0.105 ** 2
+    )
+      return true
+  }
   const f = Math.max(0, Math.min(1, -(b + k * h * d) / (a + k * d * d)))
   if ((x + u * f) ** 2 + (z + v * f) ** 2 + k * (h + d * f) ** 2 <= 0.105 ** 2) return true
   const top = H - 0.235
@@ -137,7 +153,7 @@ export const height = (p, s, up) =>
 // Slice the viewing pyramid by depth. In each slice, clamp the centre of
 // the ellipsoid to the nearest point of the rectangular cross section.
 // Each clamp switch splits a convex quadratic into analytic subproblems.
-export function overlaps(o, t, s, H) {
+export function overlaps(o, t, s, H, rise = 0) {
   const dz = t.z - o.z,
     z = o.z - s.z
   const lo = (-z + 0.129) / dz,
@@ -157,8 +173,11 @@ export function overlaps(o, t, s, H) {
     return false
   function hit(head) {
     const y = o.y - H + (head ? 0.135 : 0.235)
+    // y is relative to the highest possible head center. For a slice below
+    // all possible centers, clamp against the lowest one instead.
+    const low = head ? y + rise : y
     const cuts = [lo, hi]
-    for (const f of [-x / left, -x / right, -y / bottom, -y / top]) if (f > lo && f < hi) cuts.push(f)
+    for (const f of [-x / left, -x / right, -y / bottom, -low / top]) if (f > lo && f < hi) cuts.push(f)
     cuts.sort((a, b) => a - b)
     const rx = head ? 0.105 : 0.218,
       rz = head ? 0.105 : 0.129
@@ -167,10 +186,11 @@ export function overlaps(o, t, s, H) {
         b = cuts[i],
         m = (a + b) / 2
       const sx = x + left * m > 0 ? left : x + right * m < 0 ? right : null
-      const sy = y + bottom * m > 0 ? bottom : head && y + top * m < 0 ? top : null
+      const below = head && low + top * m < 0
+      const sy = y + bottom * m > 0 ? bottom : below ? top : null
       if (!head && sy !== null) continue
       const X = sx === null ? 0 : x / rx,
-        Y = sy === null ? 0 : y / 0.135,
+        Y = sy === null ? 0 : (below ? low : y) / 0.135,
         Z = z / rz
       const A = sx / rx,
         B = sy / 0.135,
@@ -189,7 +209,8 @@ export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
     const counts = new Map(),
       rays = []
     for (const s of crowd)
-      if (overlaps(o, target, s, height(p, s, up && !stay.includes(s.id)))) counts.set(s.id, 0)
+      if (overlaps(o, target, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin))
+        counts.set(s.id, 0)
     for (let j = 0; j < grid; j++)
       for (let i = 0; i < grid; i++) {
         const t = {
@@ -199,7 +220,7 @@ export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
         }
         const hits = []
         for (const s of crowd)
-          if (crosses(o, t, s, height(p, s, up && !stay.includes(s.id)))) {
+          if (crosses(o, t, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin)) {
             hits.push(s.id)
             counts.set(s.id, (counts.get(s.id) || 0) + 1)
           }
@@ -219,3 +240,15 @@ export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
 }
 export const inspect = (p, room, up, held = [], grid, stay = []) =>
   room.bays.map((b) => check(p, room, b, up, held, grid, stay))
+
+// Call on a clear plan. Each step covers the whole range up to that height.
+export function firstObstruction({ p, held, stay }, room) {
+  for (let cm = 1; cm <= 12; cm++) {
+    const q = { ...p, margin: cm / 100 }
+    for (const up of [true, false]) {
+      const failures = inspect(q, room, up, held, 0, stay).filter((r) => !r.clear)
+      if (failures.length) return { cm, up, failures }
+    }
+  }
+  return null
+}

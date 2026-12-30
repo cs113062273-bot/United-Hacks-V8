@@ -30,8 +30,9 @@ export function solve(
         up = new Set()
       for (const { o, seats } of paths)
         for (const s of seats) {
-          if (intersects(o, t, s, height(p, s, false))) down.add(s.id)
-          else if (!stay.includes(s.id) && intersects(o, t, s, height(p, s, true))) up.add(s.id)
+          if (intersects(o, t, s, height(p, s, false), s.bay ? 0 : p.margin)) down.add(s.id)
+          else if (!stay.includes(s.id) && intersects(o, t, s, height(p, s, true), s.bay ? 0 : p.margin))
+            up.add(s.id)
         }
       for (const id of down) up.delete(id)
       const key = [...down].join() + '|' + [...up].join()
@@ -100,11 +101,19 @@ export function allocate(candidates, limit) {
   }
   return plans
 }
+
+export function reconsider(state, release) {
+  if (!release) return state
+  const retain = (id) => !state.suggested?.includes(id)
+  return { ...state, held: state.held.filter(retain), stay: state.stay.filter(retain), suggested: [] }
+}
 export function applyPlan(state, plan) {
+  const base = reconsider(state, plan.release)
   return {
-    ...state,
+    ...base,
     p: plan.p,
-    held: [...state.held, ...plan.add],
-    stay: [...state.stay.filter((id) => !plan.add.includes(id)), ...plan.wait],
+    held: [...base.held, ...plan.add],
+    stay: [...base.stay, ...plan.wait],
+    suggested: [...(base.suggested ?? []), ...plan.add, ...plan.wait],
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { examples, layout, targets, crosses, height, inspect, eyeLevel } from './src/engine.js'
+import { examples, layout, targets, crosses, overlaps, height, inspect, eyeLevel } from './src/engine.js'
 import { solve, allocate } from './src/planner.js'
 
 function clear(plan, room) {
@@ -9,7 +9,7 @@ function clear(plan, room) {
   )
 }
 let rays = 0
-function dense(plan, room) {
+function dense(plan, room, vary = false) {
   // Does not call overlaps, check or inspect. Every point must pass the
   // independent segment predicate for every spectator in an earlier row.
   const { p, add, wait } = plan
@@ -18,7 +18,10 @@ function dense(plan, room) {
       const o = { x: b.x, y: eyeLevel(p, b), z: b.z }
       const bodies = room.seats
         .filter((s) => s.r < b.r && !add.includes(s.id))
-        .map((s) => [s, height(p, s, up && !wait.includes(s.id))])
+        .map((s, i) => [
+          s,
+          height(p, s, up && !wait.includes(s.id)) - (vary && !s.bay ? ((i % 3) * p.margin) / 2 : 0),
+        ])
       for (const t of targets(p))
         for (let i = 0; i <= 32; i++)
           for (let j = 0; j <= 32; j++) {
@@ -36,9 +39,29 @@ function* venues() {
         for (const stage of [0.45, 0.8])
           for (const eye of [1.06, 1.22])
             for (const standing of [1.68, 1.88])
-              yield { ...examples[0], drift: 0, rows, bank, aisle, stage, eye, standing }
+              yield { ...examples[0], drift: 0, margin: 0, rows, bank, aisle, stage, eye, standing }
+}
+// Endpoint checks alone miss the side of a moving ellipsoid.
+const eye = { x: 0.104, y: 1.335, z: 2 },
+  point = { ...eye, z: -2, w: 0, h: 0 },
+  body = { x: 0, z: 0 }
+for (const test of [crosses, overlaps]) {
+  assert.equal(test(eye, point, body, 1.44), false)
+  assert.equal(test(eye, point, body, 1.5), false)
+  assert.equal(test(eye, point, body, 1.47), true)
+  assert.equal(test(eye, point, body, 1.5, 0.06), true)
 }
 const totals = {}
+const tolerance = {
+  stillClear: [0, 0, 0],
+  planned: 0,
+  holds: 0,
+  volunteers: 0,
+  fixedZero: 0,
+  freeZero: 0,
+  comparable: 0,
+  conflicts: new Set(),
+}
 let centerMissSigning = 0,
   centerMissFace = 0,
   roughAccept = 0
@@ -105,11 +128,37 @@ for (const p of venues()) {
     assert.ok(clear(robust, room))
     extraHolds += robust.add.length - original.add.length
     extraStay += robust.wait.length - original.wait.length
+    for (const [i, margin] of [0.01, 0.02, 0.05].entries()) {
+      tolerance.stillClear[i] += +clear({ ...robust, p: { ...robust.p, margin } }, room)
+    }
+    const buffered = { ...q, margin: 0.02 }
+    const choices = solve(buffered, room)
+    const guarded = choices[0]
+    assert.ok(clear(guarded, room))
+    assert.equal(guarded.conflicts.length, 0)
+    tolerance.planned++
+    tolerance.holds += guarded.add.length
+    tolerance.volunteers += guarded.wait.length
+    const fixedZero = solve(buffered, room, { fixed: true, limit: 0 })[0]
+    const freeZero = allocate(choices, 0)[0]
+    assert.ok(clear(freeZero, room))
+    if (fixedZero.conflicts.length) {
+      for (const seat of fixedZero.conflicts) tolerance.conflicts.add(seat)
+    } else {
+      assert.ok(clear(fixedZero, room))
+      tolerance.comparable++
+      tolerance.fixedZero += fixedZero.add.length
+      tolerance.freeZero += freeZero.add.length
+    }
+    // Vary the actual heights of different occupants within the band.
+    // This independent ray pass uses static ellipsoids at the sampled heights.
+    dense(guarded, room, true)
     dense(robust, room)
     dense(original, room)
   }
 }
 console.table(totals)
+console.log({ tolerance })
 console.log({ centerMissSigning, centerMissFace, roughAccept })
 console.log({
   n,
@@ -125,6 +174,11 @@ console.log({
   coarseDriftHolds,
   coarseDriftStay,
 })
+for (const margin of [0, 0.02, 0.05, 0.08]) {
+  const example = { ...examples[0], margin }
+  const best = solve(example, layout(example))[0]
+  console.log({ margin, held: best.add.length, volunteers: best.wait.length })
+}
 const p = examples[0],
   room = layout(p)
 assert.ok(solve(p, room, { locked: ['D6', 'D7'] }).every((a) => a.conflicts.length))
