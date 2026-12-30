@@ -83,7 +83,7 @@ export class Hall {
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
     this.cam = new T.OrthographicCamera(-8, 8, 8, -8, 0.1, 130)
-    this.eye = new T.PerspectiveCamera(42, 1, 0.03, 100)
+    this.eye = new T.PerspectiveCamera(42, 1, 0.1, 60)
     this.controls = new OrbitControls(this.cam, canvas)
     Object.assign(this.controls, {
       enablePan: false,
@@ -221,7 +221,7 @@ export class Hall {
       new T.PlaneGeometry(sw, sw * 0.4),
       new T.MeshBasicMaterial({ map: this.screen }),
     )
-    panel.position.set(0, deck + 1.92, -2.243)
+    panel.position.set(0, deck + 1.92, -2.22)
     scene.add(panel)
     for (const side of [-1, 1]) {
       const x = side * (W / 2 - 0.77)
@@ -371,7 +371,7 @@ export class Hall {
         shape === 'soft'
           ? new RoundedBoxGeometry(1, 1, 1, 2, 0.14)
           : shape === 'oval'
-            ? new T.SphereGeometry(1, 18, 14)
+            ? new T.SphereGeometry(1, 36, 26)
             : shape === 'cyl'
               ? new T.CylinderGeometry(1, 1, 1, 32)
               : shape === 'body'

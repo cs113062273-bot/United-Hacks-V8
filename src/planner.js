@@ -1,7 +1,10 @@
-import { targets, overlaps, height, eyeLevel } from './engine.js'
+import { targets, overlaps, height, eyeLevel, layout, rowsOf, inspect } from './engine.js'
 
 // Each person on stage has a separate visibility problem. Collapse offsets
 // with identical required seat changes before combining the two roles.
+// Earlier suggestions stay in place while they still protect a view. The
+// plan lists the ones that no longer do in "free". A suggested volunteer
+// who would block a view even while seated gives way to an empty seat.
 export function solve(
   p,
   room,
@@ -9,41 +12,68 @@ export function solve(
     held = [],
     locked = [],
     stay = [],
+    suggested = [],
+    views = [
+      [0, 1, 2, 3],
+      [0, 1, 2, 3],
+    ],
+    memo = new Map(),
     fixed = false,
     limit = Infinity,
-    step = 1,
-    intersects = overlaps,
   } = {},
 ) {
-  const subjects = room.seats.filter((s) => !held.includes(s.id))
+  const empty = new Set(held),
+    seated = new Set(stay),
+    prior = new Set(suggested)
+  const subjects = room.seats.filter((s) => !empty.has(s.id) || prior.has(s.id))
   const paths = room.bays.map((b) => ({
     o: { x: b.x, y: eyeLevel(p, b), z: b.z },
     seats: subjects.filter((s) => s.r < b.r),
   }))
-  function profiles(target, range) {
+  // Views list the spaces to protect for the speaker and the interpreter.
+  function profiles(target, range, spaces) {
+    const name = target.name + spaces
+    if (memo.has(name)) return memo.get(name)
     const cm = new Set([Math.round(target.x * 100)])
-    if (!fixed) for (let x = -range; x <= range; x += step) cm.add(x)
+    if (!fixed) for (let x = -range; x <= range; x++) cm.add(x)
     const groups = new Map()
+    const meets = (o, t, s, standing) =>
+      overlaps(o, t, s, height(p, s, standing), s.bay ? 0 : p.margin, s.bay ? 0 : p.sway)
+    // Drop guests who miss the whole strip that the marks can cover.
+    const left = Math.min(...cm) / 100,
+      right = Math.max(...cm) / 100
+    const strip = { ...target, x: (left + right) / 2, w: right - left + target.w + 1e-6 }
+    const near = spaces.map((i) => {
+      const { o, seats } = paths[i]
+      return { o, seats: seats.filter((s) => meets(o, strip, s, true) || meets(o, strip, s, false)) }
+    })
     for (const x of cm) {
       const t = { ...target, x: x / 100 }
       const down = new Set(),
-        up = new Set()
-      for (const { o, seats } of paths)
+        up = new Set(),
+        needed = new Set()
+      for (const { o, seats } of near)
         for (const s of seats) {
-          if (intersects(o, t, s, height(p, s, false), s.bay ? 0 : p.margin)) down.add(s.id)
-          else if (!stay.includes(s.id) && intersects(o, t, s, height(p, s, true), s.bay ? 0 : p.margin))
-            up.add(s.id)
+          const { id } = s
+          const low = meets(o, t, s, false)
+          if (!low && seated.has(id) && !prior.has(id)) continue
+          if (!low && !meets(o, t, s, true)) continue
+          if (prior.has(id)) needed.add(id)
+          if (empty.has(id)) continue
+          if (low) down.add(id)
+          else if (!seated.has(id)) up.add(id)
         }
       for (const id of down) up.delete(id)
-      const key = [...down].join() + '|' + [...up].join()
-      if (!groups.has(key)) groups.set(key, { down, up, offsets: [] })
+      const key = [down, up, needed].map((set) => [...set].join()).join('|')
+      if (!groups.has(key)) groups.set(key, { down, up, needed, offsets: [] })
       groups.get(key).offsets.push(x)
     }
-    return [...groups.values()]
+    memo.set(name, [...groups.values()])
+    return memo.get(name)
   }
   const [face, signing] = targets(p)
-  const speakers = profiles(face, 120),
-    interpreters = profiles(signing, 270)
+  const speakers = profiles(face, 120, views[0]),
+    interpreters = profiles(signing, 270, views[1])
   const separation = 110 + Math.round(p.drift * 200)
   const startX = Math.round(face.x * 100),
     startY = Math.round(signing.x * 100)
@@ -73,28 +103,42 @@ export function solve(
         conflicts = []
       for (const id of crowd) {
         const s = room.byId[id]
-        if (locked.includes(id) || stay.includes(id) || s.bay || s.companion) conflicts.push(id)
+        const agreed = seated.has(id) && !prior.has(id)
+        if (locked.includes(id) || agreed || s.bay || s.companion) conflicts.push(id)
         else if (sitting.has(id)) add.push(id)
         else wait.push(id)
       }
-      plans.push({ p: { ...p, speaker, signer }, add, wait, conflicts, move: move / 100, count })
+      const free = suggested.filter((id) => !a.needed.has(id) && !b.needed.has(id))
+      const reopened = free.filter((id) => empty.has(id)).length
+      const emptied = add.filter((id) => seated.has(id)).length
+      plans.push({
+        p: { ...p, speaker, signer },
+        add,
+        wait,
+        conflicts,
+        free,
+        reopened,
+        relieved: free.length - reopened + emptied,
+        move: move / 100,
+        count,
+      })
     }
   return allocate(plans, limit)
 }
 const seatOrder = (a, b) => a.charCodeAt(0) - b.charCodeAt(0) || Number(a.slice(1)) - Number(b.slice(1))
+// Net change in empty seats, then in volunteers, then movement on stage.
+export const rank = (a, b) =>
+  a.conflicts.length - b.conflicts.length ||
+  a.add.length - a.reopened - (b.add.length - b.reopened) ||
+  a.wait.length - a.relieved - (b.wait.length - b.relieved) ||
+  a.move - b.move
 export function allocate(candidates, limit) {
   const plans = candidates.map((plan) =>
     plan.wait.length <= limit
       ? plan
       : { ...plan, wait: plan.wait.slice(0, limit), add: [...plan.add, ...plan.wait.slice(limit)] },
   )
-  plans.sort(
-    (a, b) =>
-      a.conflicts.length - b.conflicts.length ||
-      a.add.length - b.add.length ||
-      a.wait.length - b.wait.length ||
-      a.move - b.move,
-  )
+  plans.sort(rank)
   if (plans.length) {
     plans[0].wait.sort(seatOrder)
     plans[0].add.sort(seatOrder)
@@ -109,11 +153,64 @@ export function reconsider(state, release) {
 }
 export function applyPlan(state, plan) {
   const base = reconsider(state, plan.release)
+  const keep = (id) => !plan.free.includes(id) && !plan.add.includes(id)
+  const home = state.home ?? rowsOf(state.p)
+  const moved = rowsOf(plan.p).some((r, i) => r !== home[i])
   return {
     ...base,
     p: plan.p,
-    held: [...base.held, ...plan.add],
-    stay: [...base.stay, ...plan.wait],
-    suggested: [...(base.suggested ?? []), ...plan.add, ...plan.wait],
+    held: [...base.held.filter(keep), ...plan.add].sort(seatOrder),
+    stay: [...base.stay.filter(keep), ...plan.wait].sort(seatOrder),
+    suggested: [...(base.suggested ?? []).filter(keep), ...plan.add, ...plan.wait],
+    home: moved ? home : undefined,
   }
+}
+
+// Same rows on both sides. The outer pairs and the aisle pairs keep their
+// columns, so only the distance from the stage changes.
+export function rowChoices(p) {
+  const choices = []
+  for (let outer = 0; outer < p.rows; outer++)
+    for (let aisle = 0; aisle < p.rows; aisle++)
+      if (outer !== aisle) choices.push([outer, outer, aisle, aisle])
+  return choices
+}
+export const spread = (rows) => Math.min(Math.abs(rows[0] - rows[2]), Math.abs(rows[1] - rows[3]))
+// A manual assignment cannot become a wheelchair or companion place.
+export function rowPlans(p, pairs, state, fixed) {
+  const base = reconsider(state, true),
+    q = { ...p, pairs },
+    room = layout(q)
+  const taken = [...base.held, ...base.stay, ...base.locked].some(
+    (id) => room.byId[id].bay || room.byId[id].companion,
+  )
+  return taken ? [] : solve(q, room, { ...base, fixed })
+}
+
+// With no complete plan, give up as few of the eight views as possible.
+export function partial(p, room, base, fixed, limit) {
+  const memo = new Map()
+  const masks = Array.from({ length: 254 }, (_, i) => i + 1)
+  const size = (mask) => mask.toString(2).replaceAll('0', '').length
+  for (let lost = 1; lost < 8; lost++) {
+    const found = []
+    for (const mask of masks.filter((m) => size(m) === lost)) {
+      const views = [0, 4].map((shift) => [0, 1, 2, 3].filter((i) => !(mask & (1 << (i + shift)))))
+      const best = solve(p, room, { ...base, views, memo, fixed, limit })[0]
+      if (!best.conflicts.length) found.push(best)
+    }
+    if (!found.length) continue
+    const plan = found.sort(rank)[0]
+    const next = applyPlan({ ...base, p }, { ...plan, release: false })
+    const blocked = new Map()
+    for (const up of [true, false])
+      for (const r of inspect(plan.p, room, up, next.held, 0, next.stay))
+        for (const f of r.fields)
+          if (f.counts.size) {
+            const key = r.seat.id + ' · ' + f.target.name.toLowerCase()
+            blocked.set(key, [...new Set([...(blocked.get(key) ?? []), ...f.counts.keys()])])
+          }
+    return { ...plan, partial: true, lost: [...blocked] }
+  }
+  return null
 }

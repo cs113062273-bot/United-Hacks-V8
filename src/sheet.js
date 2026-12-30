@@ -1,21 +1,35 @@
-import { inspect, firstObstruction } from './engine'
-export function printSheet(state, room, escape, offset) {
+import { inspect, firstObstruction, exposure, layout } from './engine'
+const share = (f) => (f.blocked < 7 ? 'under 1%' : Math.round((100 * f.blocked) / 625) + '%')
+const view = (f) =>
+  `${[...f.counts.keys()].join(', ')} may hide ${share(f)} of the ${f.target.name === 'Speaker' ? 'speaker’s face' : 'signing area'} from ${f.seat}`
+export function printSheet(state, room, escape, offset, draft) {
   const { p, held, stay, locked } = state
   const [down, up] = [false, true].map((posture) => inspect(p, room, posture, held, 0, stay))
   const blocked = down.filter((r, i) => !r.clear || !up[i].clear).map((r) => r.seat.id)
   const risk = blocked.length ? null : firstObstruction(state, room)
-  const critical = risk?.failures[0]
+  const first = risk && exposure(state, room, risk.cm)[0]
+  const later = risk && risk.cm < 8 && exposure(state, room, 8)[0]
+  const moves = state.home
+    ? layout({ ...p, pairs: state.home })
+        .bays.map((b, i) => [b, room.bays[i]])
+        .filter(([a, b]) => a.id !== b.id)
+    : []
   const sheet = document.createElement('article')
   sheet.id = 'sheet'
   const describe = (f) => (f.counts.size ? [...f.counts.keys()].join(', ') : 'Clear')
   const unrestricted = inspect(p, room, true, held, 0, [])
   const watch = unrestricted.map((r) => r.ids.filter((id) => stay.includes(id)).join(', ') || '—')
   const tasks = [
-    stay.length && 'Confirm seated volunteers at ' + stay.join(', ') + '.',
+    moves.length &&
+      'Move ' +
+        moves.map(([a, b]) => `${a.id} + ${a.partner} to ${b.id} + ${b.partner}`).join(', ') +
+        ' with the guests’ agreement. Ticket holders in the new places take the old ones.',
+    stay.length && 'Confirm seated volunteers at ' + stay.join(', ') + '. If one declines, keep that seat empty.',
     held.length && 'Keep ' + held.join(', ') + ' empty.',
     locked.length && 'Keep tickets at ' + locked.join(', ') + '.',
   ].filter(Boolean)
   sheet.innerHTML = `<h1>Rowlight / ${escape(p.name)}</h1>
+    ${draft ? '<p><b>DRAFT PREVIEW. This plan has not been applied.</b></p>' : ''}
     ${blocked.length ? `<p><b>Unresolved sightlines at ${blocked.join(', ')}. Review before assigning tickets.</b></p>` : ''}
     <p>${room.seats.length - held.length} places including 4 wheelchair spaces · ${p.rows} rows · ${p.pitch} m row spacing · ${p.aisle} m center aisle · ${p.spacing} m seat spacing · Row A ${p.front} m from lip</p>
     <h2>Set the stage</h2><p>Facing the stage, measure from center. Platform height ${p.stage} m. Lateral allowance ±${Math.round(p.drift * 100)} cm per mark.</p>
@@ -47,7 +61,7 @@ export function printSheet(state, room, escape, offset) {
           .join('')}</tr>`,
     ).join('')}</table>
     <p>W wheelchair · C seated companion · S stay seated · X empty · L locked · Diagram is schematic</p>
-    <h2>Check sightlines on site</h2><p>Each cell names seats that obstruct the target. Crowd height ${p.seated} m seated and ${p.standing} m standing, with up to ${Math.round(p.margin * 100)} cm extra per non-wheelchair guest.</p>
+    <h2>Check sightlines on site</h2><p>Each cell names seats that obstruct the target. Crowd height ${p.seated} m seated and ${p.standing} m standing, up to ${Math.round(p.margin * 100)} cm taller and ${Math.round(p.sway * 100)} cm to either side.</p>
     <table><tr><th>Pair</th><th>Eye level</th><th>To interpreter</th><th>Seated / face</th><th>Seated / signing</th><th>Standing / face</th><th>Standing / signing</th></tr>${down.map((c, i) => `<tr><td>${c.seat.id} + ${c.seat.partner}</td><td>${c.o.y.toFixed(2)} m</td><td>${Math.hypot(c.seat.x - p.signer, c.seat.z + 0.73).toFixed(1)} m</td>${[...c.fields, ...up[i].fields].map((f) => `<td>${describe(f)}</td>`).join('')}</tr>`).join('')}</table>
     ${
       stay.length
@@ -58,13 +72,10 @@ export function printSheet(state, room, escape, offset) {
     }
     ${
       risk
-        ? `<p><b>Check ${critical.seat.id} first.</b> At +${risk.cm} cm above entered heights, ${critical.ids.join(', ')} may obstruct the ${critical.fields
-            .filter((f) => f.counts.size)
-            .map((f) => f.target.name.toLowerCase())
-            .join(' and ')}.</p>`
+        ? `<p><b>If guests are taller than planned.</b> From +${risk.cm} cm, ${view(first)}.${later ? ` By +8 cm, ${view(later)}.` : ''}</p>`
         : ''
     }
-    <p>Planning simulation. Verify the aisle, stage marks, lighting, signing distance, physical obstructions and volunteer agreements before opening. If a volunteer declines, keep that seat empty or lock the ticket and replan.</p>`
+    <p>Planning simulation. Verify the aisle, stage marks, lighting, signing distance, physical obstructions and volunteer agreements before opening.</p>`
   document.querySelector('#sheet')?.remove()
   document.body.append(sheet)
 }

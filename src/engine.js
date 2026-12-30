@@ -4,6 +4,7 @@ export const examples = [
     spacing: 0.63,
     front: 2.2,
     drift: 0.1,
+    sway: 0.03,
     rows: 6,
     bank: 6,
     pitch: 1.3,
@@ -21,6 +22,7 @@ export const examples = [
     spacing: 0.63,
     front: 2.2,
     drift: 0,
+    sway: 0.03,
     rows: 8,
     bank: 5,
     pitch: 1.38,
@@ -38,6 +40,7 @@ export const examples = [
     spacing: 0.63,
     front: 2.2,
     drift: 0,
+    sway: 0.03,
     rows: 5,
     bank: 4,
     pitch: 1.4,
@@ -59,6 +62,7 @@ export const limits = {
   spacing: [0.58, 0.9, 0.01, 'Chair spacing'],
   front: [1.9, 5, 0.01, 'First row from stage lip'],
   drift: [0, 0.3, 0.01, 'Stage drift each way'],
+  sway: [0, 0.1, 0.01, 'Guest sway each way'],
   stage: [0.25, 1.2, 0.01, 'Stage height'],
   speaker: [-1.2, 1.2, 0.01, 'Speaker offset'],
   signer: [-2.7, 2.7, 0.01, 'Interpreter offset'],
@@ -67,7 +71,10 @@ export const limits = {
   seated: [1.2, 1.54, 0.01, 'Seated height'],
   margin: [0, 0.12, 0.01, 'Height buffer'],
 }
+// Rows of the outer left, outer right, aisle left and aisle right spaces.
+export const rowsOf = (p) => p.pairs ?? [1, 1, p.rows - 2, p.rows - 2]
 export function layout(p) {
+  const rows = rowsOf(p)
   const extra = 0.99 - p.spacing
   const seats = [],
     bays = [],
@@ -78,8 +85,8 @@ export function layout(p) {
     for (let j = 0; j < 2 * p.bank; j++) {
       const left = j < p.bank,
         k = left ? p.bank - 1 - j : j - p.bank
-      const outer = r === (p.pairs?.[left ? 0 : 1] ?? 1),
-        inner = r === (p.pairs?.[left ? 2 : 3] ?? p.rows - 2)
+      const outer = r === rows[left ? 0 : 1],
+        inner = r === rows[left ? 2 : 3]
       const bay = (outer && k === p.bank - 1) || (inner && k === 0)
       const companion = (outer && k === p.bank - 2) || (inner && k === 1)
       const x =
@@ -109,51 +116,15 @@ export function targets(p) {
     { name: 'Interpreter', x: p.signer, z: -0.73, y: p.stage + 1.38, w: 0.64 + 2 * p.drift, h: 0.68 },
   ]
 }
-// A head ellipsoid above a vertical elliptic shoulder/torso envelope.
-// Exact finite-segment intersections, including grazing hits.
-export function crosses(o, t, s, H, rise = 0) {
-  const x = o.x - s.x,
-    z = o.z - s.z,
-    u = t.x - o.x,
-    v = t.z - o.z,
-    d = t.y - o.y
-  const a = u * u + v * v,
-    b = x * u + z * v
-  const h = o.y - H + 0.135,
-    k = (0.105 / 0.135) ** 2
-  // The swept head is the union of the two end ellipsoids and a cylinder
-  // joining their centers. Test the cylinder only where the ray spans that band.
-  if (rise > 0) {
-    const low = h + rise
-    const f0 = Math.max(0, Math.min(1, -(b + k * low * d) / (a + k * d * d)))
-    if ((x + u * f0) ** 2 + (z + v * f0) ** 2 + k * (low + d * f0) ** 2 <= 0.105 ** 2) return true
-    const near = d === 0 ? 0 : Math.max(0, Math.min(-low / d, -h / d))
-    const far = d === 0 ? 1 : Math.min(1, Math.max(-low / d, -h / d))
-    const foot = Math.min(far, Math.max(near, -b / a))
-    if (
-      near <= far &&
-      (d !== 0 || (low >= 0 && h <= 0)) &&
-      (x + u * foot) ** 2 + (z + v * foot) ** 2 <= 0.105 ** 2
-    )
-      return true
-  }
-  const f = Math.max(0, Math.min(1, -(b + k * h * d) / (a + k * d * d)))
-  if ((x + u * f) ** 2 + (z + v * f) ** 2 + k * (h + d * f) ** 2 <= 0.105 ** 2) return true
-  const top = H - 0.235
-  if (Math.min(o.y, t.y) > top) return false
-  const l = (0.218 / 0.129) ** 2
-  const m = -(x * u + l * z * v) / (u * u + l * v * v)
-  const cut = d === 0 ? 1 : (top - o.y) / d
-  const g = Math.max(d < 0 ? Math.max(0, cut) : 0, Math.min(d > 0 ? Math.min(1, cut) : 1, m))
-  return (x + u * g) ** 2 + l * (z + v * g) ** 2 <= 0.218 ** 2
-}
 export const eyeLevel = (p, s) => p.eyes?.[s.index] ?? p.eye
 export const height = (p, s, up) =>
   s.bay ? eyeLevel(p, s) + 0.115 : (up && !s.companion ? p.standing : p.seated) + p.margin
 // Slice the viewing pyramid by depth. In each slice, clamp the centre of
 // the ellipsoid to the nearest point of the rectangular cross section.
 // Each clamp switch splits a convex quadratic into analytic subproblems.
-export function overlaps(o, t, s, H, rise = 0) {
+// Rise sweeps the head downward from H. Sway sweeps the whole body to both
+// sides, which moves the left clamp by -sway and the right clamp by +sway.
+export function overlaps(o, t, s, H, rise = 0, sway = 0) {
   const dz = t.z - o.z,
     z = o.z - s.z
   const lo = (-z + 0.129) / dz,
@@ -165,9 +136,11 @@ export function overlaps(o, t, s, H, rise = 0) {
     right = u + t.w / 2,
     bottom = v - t.h / 2,
     top = v + t.h / 2
+  const near = x - sway,
+    far = x + sway
   if (
-    Math.min(x + left * lo, x + left * hi) > 0.218 ||
-    Math.max(x + right * lo, x + right * hi) < -0.218 ||
+    Math.min(near + left * lo, near + left * hi) > 0.218 ||
+    Math.max(far + right * lo, far + right * hi) < -0.218 ||
     o.y + Math.min(bottom * lo, bottom * hi) > H
   )
     return false
@@ -177,7 +150,7 @@ export function overlaps(o, t, s, H, rise = 0) {
     // all possible centers, clamp against the lowest one instead.
     const low = head ? y + rise : y
     const cuts = [lo, hi]
-    for (const f of [-x / left, -x / right, -y / bottom, -low / top]) if (f > lo && f < hi) cuts.push(f)
+    for (const f of [-near / left, -far / right, -y / bottom, -low / top]) if (f > lo && f < hi) cuts.push(f)
     cuts.sort((a, b) => a - b)
     const rx = head ? 0.105 : 0.218,
       rz = head ? 0.105 : 0.129
@@ -185,11 +158,11 @@ export function overlaps(o, t, s, H, rise = 0) {
       const a = cuts[i - 1],
         b = cuts[i],
         m = (a + b) / 2
-      const sx = x + left * m > 0 ? left : x + right * m < 0 ? right : null
+      const sx = near + left * m > 0 ? left : far + right * m < 0 ? right : null
       const below = head && low + top * m < 0
       const sy = y + bottom * m > 0 ? bottom : below ? top : null
       if (!head && sy !== null) continue
-      const X = sx === null ? 0 : x / rx,
+      const X = sx === null ? 0 : (sx === left && near + left * m > 0 ? near : far) / rx,
         Y = sy === null ? 0 : (below ? low : y) / 0.135,
         Z = z / rz
       const A = sx / rx,
@@ -202,38 +175,30 @@ export function overlaps(o, t, s, H, rise = 0) {
   }
   return hit(true) || hit(false)
 }
+// Grid points are for display. The verdict always comes from the full target.
 export function check(p, room, seat, up, held = [], grid = 7, stay = []) {
   const o = { x: seat.x, z: seat.z, y: eyeLevel(p, seat) }
   const crowd = room.seats.filter((s) => s.r < seat.r && !held.includes(s.id)).reverse()
+  const meets = (t, s) =>
+    overlaps(o, t, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin, s.bay ? 0 : p.sway)
   const fields = targets(p).map((target) => {
-    const counts = new Map(),
+    const blockers = crowd.filter((s) => meets(target, s))
+    const counts = new Map(blockers.map((s) => [s.id, 0])),
       rays = []
-    for (const s of crowd)
-      if (overlaps(o, target, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin))
-        counts.set(s.id, 0)
     for (let j = 0; j < grid; j++)
       for (let i = 0; i < grid; i++) {
         const t = {
           x: target.x + (i / (grid - 1) - 0.5) * target.w,
           y: target.y + (0.5 - j / (grid - 1)) * target.h,
           z: target.z,
+          w: 0,
+          h: 0,
         }
-        const hits = []
-        for (const s of crowd)
-          if (crosses(o, t, s, height(p, s, up && !stay.includes(s.id)), s.bay ? 0 : p.margin)) {
-            hits.push(s.id)
-            counts.set(s.id, (counts.get(s.id) || 0) + 1)
-          }
+        const hits = blockers.filter((s) => meets(t, s)).map((s) => s.id)
+        for (const id of hits) counts.set(id, counts.get(id) + 1)
         rays.push({ t, hits })
       }
-    const blocked = rays.filter((r) => r.hits.length).length
-    return {
-      target,
-      counts,
-      rays,
-      blocked,
-      visible: rays.length ? Math.round(100 * (1 - blocked / rays.length)) : null,
-    }
+    return { target, counts, rays, blocked: rays.filter((r) => r.hits.length).length }
   })
   const ids = [...new Set(fields.flatMap((f) => [...f.counts.keys()]))]
   return { o, seat, fields, ids, clear: ids.length === 0 }
@@ -251,4 +216,15 @@ export function firstObstruction({ p, held, stay }, room) {
     }
   }
   return null
+}
+// Every affected view at one extra height, largest sampled loss first.
+export function exposure({ p, held, stay }, room, cm) {
+  const q = { ...p, margin: cm / 100 }
+  return [true, false]
+    .flatMap((up) =>
+      inspect(q, room, up, held, 25, stay).flatMap((r) =>
+        r.fields.filter((f) => f.counts.size).map((f) => ({ ...f, seat: r.seat.id, up })),
+      ),
+    )
+    .sort((a, b) => b.blocked - a.blocked)
 }

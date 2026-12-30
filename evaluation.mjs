@@ -1,37 +1,66 @@
 import assert from 'node:assert/strict'
-import { examples, layout, targets, crosses, overlaps, height, inspect, eyeLevel } from './src/engine.js'
-import { solve, allocate } from './src/planner.js'
+import { availableParallelism } from 'node:os'
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
+import { examples, layout, targets, overlaps, height, inspect, eyeLevel, rowsOf } from './src/engine.js'
+import { solve, allocate, applyPlan, rowChoices, rowPlans, spread, rank, partial } from './src/planner.js'
 
-function clear(plan, room) {
-  return (
-    !!plan &&
-    [false, true].every((up) => inspect(plan.p, room, up, plan.add, 0, plan.wait).every((r) => r.clear))
-  )
+// A separate finite-segment test for one ray and one upright, fixed body.
+function crosses(o, t, s, H) {
+  const x = o.x - s.x,
+    z = o.z - s.z,
+    u = t.x - o.x,
+    v = t.z - o.z,
+    d = t.y - o.y
+  const h = o.y - H + 0.135,
+    k = (0.105 / 0.135) ** 2
+  const f = Math.max(0, Math.min(1, -(x * u + z * v + k * h * d) / (u * u + v * v + k * d * d)))
+  if ((x + u * f) ** 2 + (z + v * f) ** 2 + k * (h + d * f) ** 2 <= 0.105 ** 2) return true
+  const top = H - 0.235
+  if (Math.min(o.y, t.y) > top) return false
+  const l = (0.218 / 0.129) ** 2
+  const m = -(x * u + l * z * v) / (u * u + l * v * v)
+  const cut = d === 0 ? 1 : (top - o.y) / d
+  const g = Math.max(d < 0 ? Math.max(0, cut) : 0, Math.min(d > 0 ? Math.min(1, cut) : 1, m))
+  return (x + u * g) ** 2 + l * (z + v * g) ** 2 <= 0.218 ** 2
 }
-let rays = 0
-function dense(plan, room, vary = false) {
-  // Does not call overlaps, check or inspect. Every point must pass the
-  // independent segment predicate for every spectator in an earlier row.
-  const { p, add, wait } = plan
+const seeded = (seed) => () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+const start = (p) => ({ p, held: [], stay: [], locked: [], suggested: [] })
+const apply = (p, plan) => applyPlan(start(p), { ...plan, release: false })
+const clear = ({ p, held, stay }) =>
+  [false, true].every((up) => inspect(p, layout(p), up, held, 0, stay).every((r) => r.clear))
+// Every assignment must protect at least one view.
+function necessary(state) {
+  for (const id of state.suggested) {
+    const less = (list) => list.filter((s) => s !== id)
+    assert.ok(!clear({ ...state, held: less(state.held), stay: less(state.stay) }), id)
+  }
+}
+// Give each guest their own height and sideways position inside the allowed
+// range, then trace a 33 by 33 grid of rays with the separate test above.
+function trace({ p, held, stay }, random) {
+  const room = layout(p)
+  let rays = 0
   for (const b of room.bays)
     for (const up of [false, true]) {
       const o = { x: b.x, y: eyeLevel(p, b), z: b.z }
       const bodies = room.seats
-        .filter((s) => s.r < b.r && !add.includes(s.id))
-        .map((s, i) => [
-          s,
-          height(p, s, up && !wait.includes(s.id)) - (vary && !s.bay ? ((i % 3) * p.margin) / 2 : 0),
-        ])
+        .filter((s) => s.r < b.r && !held.includes(s.id))
+        .map((s) => {
+          const H = height(p, s, up && !stay.includes(s.id))
+          if (s.bay) return [s, H]
+          return [{ x: s.x + (2 * random() - 1) * p.sway, z: s.z }, H - random() * p.margin]
+        })
       for (const t of targets(p))
         for (let i = 0; i <= 32; i++)
           for (let j = 0; j <= 32; j++) {
             const point = { x: t.x + t.w * (i / 32 - 0.5), y: t.y + t.h * (j / 32 - 0.5), z: t.z }
             rays++
-            for (const [s, h] of bodies)
-              if (crosses(o, point, s, h)) assert.fail(JSON.stringify({ plan, o, point, s, h }))
+            assert.ok(!bodies.some(([s, H]) => crosses(o, point, s, H)))
           }
     }
+  return rays
 }
+const allowances = { drift: 0.1, margin: 0.02, sway: 0.03 }
 function* venues() {
   for (const rows of [5, 7, 9])
     for (const bank of [4, 6])
@@ -39,201 +68,199 @@ function* venues() {
         for (const stage of [0.45, 0.8])
           for (const eye of [1.06, 1.22])
             for (const standing of [1.68, 1.88])
-              yield { ...examples[0], drift: 0, margin: 0, rows, bank, aisle, stage, eye, standing }
+              yield { ...examples[0], ...allowances, rows, bank, aisle, stage, eye, standing }
 }
-// Endpoint checks alone miss the side of a moving ellipsoid.
-const eye = { x: 0.104, y: 1.335, z: 2 },
-  point = { ...eye, z: -2, w: 0, h: 0 },
-  body = { x: 0, z: 0 }
-for (const test of [crosses, overlaps]) {
-  assert.equal(test(eye, point, body, 1.44), false)
-  assert.equal(test(eye, point, body, 1.5), false)
-  assert.equal(test(eye, point, body, 1.47), true)
-  assert.equal(test(eye, point, body, 1.5, 0.06), true)
-}
-const totals = {}
-const tolerance = {
-  stillClear: [0, 0, 0],
-  planned: 0,
-  holds: 0,
-  volunteers: 0,
-  fixedZero: 0,
-  freeZero: 0,
-  comparable: 0,
-  conflicts: new Set(),
-}
-let centerMissSigning = 0,
-  centerMissFace = 0,
-  roughAccept = 0
-let coarseDriftHolds = 0,
-  coarseDriftStay = 0,
-  n = 0,
-  common = 0,
-  centerPass = 0,
-  centerOffered = 0,
-  movingPass = 0,
-  driftCommon = 0,
-  extraHolds = 0,
-  extraStay = 0,
-  baselineClear = 0
-for (const p of venues()) {
-  n++
-  const room = layout(p)
-  baselineClear += +clear({ p, add: [], wait: [] }, room)
-  const center = solve(p, room, { intersects: crosses }).find((a) => !a.conflicts.length)
-  centerOffered += +!!center
-  centerPass += +clear(center, room)
-  if (center) {
-    const checks = [false, true].flatMap((up) => inspect(center.p, room, up, center.add, 3, center.wait))
-    assert.ok(checks.every((r) => r.fields.every((f) => f.rays[4].hits.length === 0)))
-    centerMissSigning += +checks.some((r) => r.fields[1].counts.size)
-    centerMissFace += +checks.some((r) => r.fields[0].counts.size)
-  }
-  const fixed = solve(p, room, { fixed: true })
-  const free = solve(p, room)
+function study(p, seed) {
+  const room = layout(p),
+    random = seeded(seed)
+  const fixed = solve(p, room, { fixed: true }),
+    moved = solve(p, room)
+  const far = rowChoices(p).filter((rows) => spread(rows) >= spread(rowsOf(p)))
+  const sets = far.map((pairs) => rowPlans(p, pairs, start(p), false))
+  const rows = (limit) => sets.map((set) => allocate(set, limit)[0]).sort(rank)[0]
   const plans = {
-    coarse: solve(p, room, { step: 30 })[0],
-    fixedEmpty: allocate(fixed, 0)[0],
-    mobileEmpty: allocate(free, 0)[0],
-    fixedVolunteer: fixed[0],
-    mobileFour: allocate(free, 4)[0],
-    mobileVolunteer: free[0],
+    'Fixed marks, no volunteers': allocate(fixed, 0)[0],
+    'Movable marks, no volunteers': allocate(moved, 0)[0],
+    'Movable marks and rows, no volunteers': rows(0),
+    'Fixed marks, volunteers': fixed[0],
+    'Movable marks, volunteers': moved[0],
+    'Movable marks and rows, volunteers': rows(Infinity),
   }
-  const shared = Object.values(plans).every((a) => !a.conflicts.length)
-  common += +shared
+  let rays = 0
+  const result = { initially: +clear(start(p)), plans: {} }
   for (const [name, plan] of Object.entries(plans)) {
-    const t = (totals[name] ??= { complete: 0, holds: 0, volunteers: 0, full: 0 })
     if (plan.conflicts.length) continue
-    assert.ok(clear(plan, room))
-    t.complete++
-    if (shared) {
-      t.holds += plan.add.length
-      t.volunteers += plan.wait.length
-      t.full += +(plan.add.length === 0)
-    }
+    const state = apply(p, plan)
+    assert.ok(clear(state))
+    necessary(state)
+    if (plan === moved[0] || name.includes('rows')) rays += trace(state, random)
+    result.plans[name] = [plan.add.length, plan.wait.length]
   }
-  const q = { ...p, drift: 0.1 }
-  const robust = solve(q, room)[0]
-  const rough = solve(q, room, { step: 30 })[0]
-  if (!rough.conflicts.length) {
-    assert.ok(clear(rough, room))
-    roughAccept += +clear({ ...plans.coarse, p: { ...plans.coarse.p, drift: 0.1 } }, room)
-    coarseDriftHolds += rough.add.length
-    coarseDriftStay += rough.wait.length
+  result.rays = rays
+  // Plan with no allowances, then add one source of movement at a time.
+  const bare = { ...p, drift: 0, margin: 0, sway: 0 }
+  const exact = apply(bare, solve(bare, room)[0])
+  assert.ok(clear(exact))
+  result.fragile = Object.fromEntries(
+    [
+      ['drift', 0.1],
+      ['margin', 0.02],
+      ['sway', 0.01],
+      ['sway', 0.03],
+    ].map(([key, value]) => [key + value, +clear({ ...exact, p: { ...exact.p, [key]: value } })]),
+  )
+  // Raise the buffer after the first plan has been accepted.
+  const first = apply(p, moved[0])
+  const taller = { ...first.p, margin: 0.05 }
+  const second = solve(taller, room, first)[0]
+  if (!second.conflicts.length) {
+    const next = applyPlan(first, { ...second, release: false })
+    assert.ok(clear(next))
+    necessary(next)
+    const spare = second.free.filter((id) => first.stay.includes(id)).length
+    result.replan = [second.free.length - spare, spare, next.stay.length]
   }
-  if (!free[0].conflicts.length && !robust.conflicts.length) {
-    driftCommon++
-    const original = free[0]
-    movingPass += +clear({ ...original, p: { ...original.p, drift: 0.1 } }, room)
-    assert.ok(clear(robust, room))
-    extraHolds += robust.add.length - original.add.length
-    extraStay += robust.wait.length - original.wait.length
-    for (const [i, margin] of [0.01, 0.02, 0.05].entries()) {
-      tolerance.stillClear[i] += +clear({ ...robust, p: { ...robust.p, margin } }, room)
-    }
-    const buffered = { ...q, margin: 0.02 }
-    const choices = solve(buffered, room)
-    const guarded = choices[0]
-    assert.ok(clear(guarded, room))
-    assert.equal(guarded.conflicts.length, 0)
-    tolerance.planned++
-    tolerance.holds += guarded.add.length
-    tolerance.volunteers += guarded.wait.length
-    const fixedZero = solve(buffered, room, { fixed: true, limit: 0 })[0]
-    const freeZero = allocate(choices, 0)[0]
-    assert.ok(clear(freeZero, room))
-    if (fixedZero.conflicts.length) {
-      for (const seat of fixedZero.conflicts) tolerance.conflicts.add(seat)
-    } else {
-      assert.ok(clear(fixedZero, room))
-      tolerance.comparable++
-      tolerance.fixedZero += fixedZero.add.length
-      tolerance.freeZero += freeZero.add.length
-    }
-    // Vary the actual heights of different occupants within the band.
-    // This independent ray pass uses static ellipsoids at the sampled heights.
-    dense(guarded, room, true)
-    dense(robust, room)
-    dense(original, room)
-  }
+  return result
 }
-console.table(totals)
-console.log({ tolerance })
-console.log({ centerMissSigning, centerMissFace, roughAccept })
-console.log({
-  n,
-  baselineClear,
-  common,
-  centerOffered,
-  centerPass,
-  movingPass,
-  driftCommon,
-  extraHolds,
-  extraStay,
-  rays,
-  coarseDriftHolds,
-  coarseDriftStay,
-})
-for (const margin of [0, 0.02, 0.05, 0.08]) {
-  const example = { ...examples[0], margin }
-  const best = solve(example, layout(example))[0]
-  console.log({ margin, held: best.add.length, volunteers: best.wait.length })
-}
-const p = examples[0],
-  room = layout(p)
-assert.ok(solve(p, room, { locked: ['D6', 'D7'] }).every((a) => a.conflicts.length))
-for (const fixed of [true, false])
-  for (const limit of [0, 4, Infinity]) {
-    const best = solve(p, room, { fixed, limit })[0]
+
+if (!isMainThread) {
+  const list = [...venues()]
+  parentPort.postMessage(workerData.map((i) => study(list[i], i + 1)))
+} else {
+  // One body can sit anywhere in its range. If a fixed body at any sampled
+  // position blocks a ray, the continuous swept check must report it.
+  const random = seeded(11)
+  let sampled = 0
+  for (let i = 0; i < 30000; i++) {
+    const o = { x: random() * 8 - 4, y: 1 + random() * 0.45, z: 5 + random() * 10 }
+    const s = { x: o.x + (random() - 0.5) * 2, z: 2 + random() * (o.z - 3) }
+    const t = { x: random() * 4 - 2, y: 1.7 + random(), z: -0.73, w: 0, h: 0 }
+    const H = 1.2 + random() * 0.8,
+      rise = random() * 0.12,
+      sway = random() * 0.1
+    let hit = false
+    for (let a = 0; a <= 6 && !hit; a++)
+      for (let b = -3; b <= 3 && !hit; b++)
+        hit = crosses(o, t, { x: s.x + (b / 3) * sway, z: s.z }, H - (a / 6) * rise)
+    sampled += hit
+    if (hit) assert.ok(overlaps(o, t, s, H, rise, sway))
+    if (crosses(o, t, s, H)) assert.ok(overlaps(o, t, s, H))
+  }
+  const eye = { x: 0.104, y: 1.335, z: 2 },
+    point = { ...eye, z: -2, w: 0, h: 0 },
+    body = { x: 0, z: 0 }
+  assert.deepEqual(
+    [1.44, 1.5, 1.47].map((H) => overlaps(eye, point, body, H)),
+    [false, false, true],
+  )
+  assert.ok(overlaps(eye, point, body, 1.5, 0.06))
+
+  const threads = Math.max(1, Math.min(8, availableParallelism() >> 1)),
+    size = [...venues()].length
+  const work = Promise.all(
+    Array.from(
+      { length: threads },
+      (_, k) =>
+        new Promise((done, fail) => {
+          const mine = Array.from({ length: size }, (_, i) => i).filter((i) => i % threads === k)
+          new Worker(new URL(import.meta.url), { workerData: mine }).on('message', done).on('error', fail)
+        }),
+    ),
+  )
+  // Graduation hall, shown in the product.
+  const p = examples[0],
+    room = layout(p)
+  for (const margin of [0, 0.02, 0.05, 0.08])
+    for (const pairs of [rowsOf(p), [0, 0, 3, 3]]) {
+      const q = { ...p, margin, pairs }
+      const best = solve(q, layout(q))[0]
+      console.log({ margin, rows: pairs, empty: best.add.length, volunteers: best.wait.length })
+    }
+  for (const limit of [0, 4, Infinity])
     console.log({
-      fixed,
       limit,
-      holds: best.add.length,
-      volunteers: best.wait.length,
-      speaker: best.p.speaker,
-      interpreter: best.p.signer,
+      ...Object.fromEntries(
+        [
+          ['fixed', solve(p, room, { fixed: true, limit })],
+          ['moved', solve(p, room, { limit })],
+          ['rows', allocate(rowPlans(p, [0, 0, 3, 3], start(p), false), limit)],
+        ].map(([name, [a]]) => [name, `${a.add.length} empty, ${a.wait.length} volunteers`]),
+      ),
+      marks: [solve(p, room, { limit })[0].p].map((a) => [a.speaker, a.signer])[0],
     })
-    assert.ok(clear(best, room))
-    // Check necessity by releasing each intervention individually.
-    for (const id of [...best.add, ...best.wait])
-      assert.ok(
-        !clear(
-          { ...best, add: best.add.filter((x) => x !== id), wait: best.wait.filter((x) => x !== id) },
-          room,
-        ),
-      )
+  for (let gap = 1; gap < p.rows; gap++) {
+    const [best] = rowChoices(p)
+      .filter((rows) => spread(rows) === gap)
+      .map((pairs) => ({ pairs, plan: rowPlans(p, pairs, start(p), false)[0] }))
+      .sort((a, b) => rank(a.plan, b.plan))
+    console.log({ gap, rows: best.pairs, empty: best.plan.add.length, volunteers: best.plan.wait.length })
   }
-// Independent exhaustive search with no grouping, using all four reports for
-// every admissible pair. Compare the lexicographic optimum on the main example.
-const compressed = solve(p, room)
-let tested = 0,
-  best
-for (let x = -120; x <= 120; x++)
-  for (let y = -270; y <= 270; y++) {
-    if (Math.abs(x - y) < 130) continue
-    tested++
-    const q = { ...p, speaker: x / 100, signer: y / 100 }
-    const ids = (up) => inspect(q, room, up, [], 0).flatMap((r) => r.ids)
-    const seats = new Set(ids(false))
-    const crowd = new Set([...seats, ...ids(true)])
-    if ([...crowd].some((id) => room.byId[id].bay || room.byId[id].companion)) continue
-    const score =
-      seats.size * 1000000 + (crowd.size - seats.size) * 1000 + Math.abs(x + 90) + Math.abs(y - 240)
-    if (!best || score < best.score) best = { score, x, y }
+  // Compare the grouped search with every admissible pair of marks.
+  for (const pairs of [rowsOf(p), [0, 0, 3, 3]]) {
+    const q = { ...p, pairs },
+      hall = layout(q)
+    const at = (index, x) => {
+      const mark = index ? { signer: x / 100, speaker: 9 } : { speaker: x / 100, signer: 9 }
+      const ids = (up) => inspect({ ...q, ...mark }, hall, up, [], 0).flatMap((r) => [...r.fields[index].counts.keys()])
+      return { x, down: ids(false), crowd: ids(true) }
+    }
+    const range = (n) => Array.from({ length: 2 * n + 1 }, (_, i) => i - n)
+    const speakers = range(120).map((x) => at(0, x)),
+      signers = range(270).map((x) => at(1, x))
+    let tested = 0,
+      best = null
+    for (const a of speakers)
+      for (const b of signers) {
+        if (Math.abs(a.x - b.x) < 130) continue
+        tested++
+        const down = new Set([...a.down, ...b.down])
+        const crowd = new Set([...down, ...a.crowd, ...b.crowd])
+        if ([...crowd].some((id) => hall.byId[id].bay || hall.byId[id].companion)) continue
+        const score = down.size * 1e6 + (crowd.size - down.size) * 1e3 + Math.abs(a.x + 90) + Math.abs(b.x - 240)
+        if (!best || score < best.score) best = { score, speaker: a.x, signer: b.x }
+      }
+    const found = solve(q, hall),
+      top = found[0]
+    assert.equal(tested, found.reduce((n, a) => n + a.count, 0))
+    assert.equal(best.score, top.add.length * 1e6 + top.wait.length * 1e3 + Math.round(top.move * 100))
+    console.log({ rows: pairs, tested, groups: found.length, best })
   }
-const top = compressed[0]
-assert.equal(
-  tested,
-  compressed.reduce((n, c) => n + c.count, 0),
-)
-assert.equal(best.score, top.add.length * 1000000 + top.wait.length * 1000 + Math.round(top.move * 100))
-console.log({ tested, profiles: compressed.length, best })
-const eyes = [1.12, 1.25, 1.06, 1.22]
-const mixed = solve({ ...p, eyes }, room)[0]
-assert.ok(clear(mixed, room))
-console.log({
-  eyes,
-  originalStillClear: clear({ ...top, p: { ...top.p, eyes } }, room),
-  holds: mixed.add.length,
-  stay: mixed.wait.length,
-})
+  for (const locked of [['D6'], ['D6', 'D7']]) {
+    const base = { ...start(p), locked }
+    assert.ok(solve(p, room, base).every((a) => a.conflicts.length))
+    const some = partial(p, room, base, false, Infinity)
+    console.log({ locked, empty: some.add.length, volunteers: some.wait.length, lost: some.lost.map(([k]) => k) })
+  }
+  const eyes = [1.12, 1.25, 1.06, 1.22],
+    mixed = solve({ ...p, eyes }, room)[0],
+    old = apply(p, solve(p, room)[0])
+  console.log({ eyes, oldStillClear: clear({ ...old, p: { ...old.p, eyes } }), empty: mixed.add.length, volunteers: mixed.wait.length })
+
+  const halls = (await work).flat()
+  const names = Object.keys(halls.find((h) => Object.keys(h.plans).length === 6).plans)
+  const common = halls.filter((h) => Object.keys(h.plans).length === 6)
+  const sum = (list, f) => list.reduce((n, h) => n + f(h), 0)
+  console.log({ halls: size, initiallyClear: sum(halls, (h) => h.initially), comparable: common.length })
+  console.table(
+    names.map((name) => ({
+      strategy: name,
+      solved: halls.filter((h) => h.plans[name]).length,
+      empty: sum(common, (h) => h.plans[name][0]),
+      volunteers: sum(common, (h) => h.plans[name][1]),
+      noEmpty: common.filter((h) => h.plans[name][0] === 0).length,
+    })),
+  )
+  console.log('Clear with one allowance after planning with none', {
+    ...Object.fromEntries(
+      Object.keys(halls[0].fragile).map((key) => [key, sum(halls, (h) => h.fragile[key])]),
+    ),
+  })
+  const replanned = halls.filter((h) => h.replan)
+  console.log('Raise the buffer to 5 cm after accepting a plan', {
+    halls: replanned.length,
+    reopenedSeats: sum(replanned, (h) => h.replan[0]),
+    releasedVolunteers: sum(replanned, (h) => h.replan[1]),
+    volunteersKept: sum(replanned, (h) => h.replan[2]),
+  })
+  console.log({ rays: sum(halls, (h) => h.rays), sweptSamples: sampled })
+}
