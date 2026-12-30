@@ -16,7 +16,11 @@ function paint(w, h, fn) {
 }
 function backdrop(title) {
   return paint(1600, 640, (c, w, h) => {
-    c.fillStyle = '#192f76'
+    const ink = c.createLinearGradient(0, 0, 1450, 620)
+    ink.addColorStop(0, '#0d2259')
+    ink.addColorStop(0.52, '#294aa4')
+    ink.addColorStop(1, '#102556')
+    c.fillStyle = ink
     c.fillRect(0, 0, w, h)
     for (let i = 0; i < 33; i++) {
       c.strokeStyle = i % 4 ? '#617dcc' : '#9bbafc'
@@ -32,18 +36,35 @@ function backdrop(title) {
     }
     c.fillStyle = '#f8ce77'
     c.save()
-    c.translate(800, 125)
-    for (let i = 0; i < 16; i++) {
-      c.rotate(Math.PI / 8)
-      c.fillRect(-3, 15, 6, 34)
-    }
+    c.translate(800, 93)
+    if (title === 'Class of 2027') {
+      c.beginPath()
+      c.moveTo(-92, 0)
+      c.lineTo(0, -35)
+      c.lineTo(92, 0)
+      c.lineTo(0, 35)
+      c.fill()
+      c.beginPath()
+      c.moveTo(-56, 20)
+      c.lineTo(0, 42)
+      c.lineTo(56, 20)
+      c.lineTo(56, 48)
+      c.quadraticCurveTo(0, 80, -56, 48)
+      c.fill()
+      c.fillRect(76, 0, 5, 52)
+      c.fillRect(73, 47, 11, 18)
+    } else
+      for (let i = 0; i < 16; i++) {
+        c.rotate(Math.PI / 8)
+        c.fillRect(-3, 15, 6, 34)
+      }
     c.restore()
     c.fillStyle = '#fffaf1'
     c.textAlign = 'center'
-    c.font = 'bold 142px Georgia'
-    c.fillText(title, 800, 330, 1290)
+    c.font = 'bold 121px Georgia'
+    c.fillText(title, 800, 287, 1160)
     c.fillStyle = '#f8ce77'
-    c.fillRect(667, 393, 266, 4)
+    c.fillRect(667, 344, 266, 4)
   })
 }
 const shadow = () =>
@@ -73,6 +94,8 @@ export class Hall {
   constructor(canvas, thumb, onPick) {
     this.el = canvas
     this.thumb = thumb
+    this.full = true
+    this.spot = document.querySelector('#spot')
     this.renderer = new T.WebGLRenderer({
       canvas,
       alpha: true,
@@ -93,7 +116,10 @@ export class Hall {
       maxPolarAngle: 1.45,
       rotateSpeed: 0.65,
     })
-    this.controls.addEventListener('change', () => this.queue())
+    this.controls.addEventListener('change', () => {
+      this.spot.hidden = true
+      this.queue()
+    })
     this.markers = document.querySelector('#markers')
     this.textures = [shadow(), wood()]
     this.ray = new T.Raycaster()
@@ -120,9 +146,30 @@ export class Hall {
       if (down) return
       const id = pick(e)
       canvas.style.cursor = id ? 'pointer' : this.mode === 'hall' ? 'grab' : 'default'
-      canvas.title = id ? 'Seat ' + id : ''
+      this.locate(id)
+    }
+    canvas.onpointerleave = () => {
+      down = null
+      this.locate()
     }
     new ResizeObserver(() => this.queue(true)).observe(canvas.parentElement)
+  }
+  locate(id) {
+    if (this.mode !== 'hall') return
+    const seat = this.room.byId[id]
+    if (!seat) {
+      this.spot.hidden = true
+      return
+    }
+    const v = vec(seat.x, this.tops[id] ?? 0.95, seat.z).project(this.cam)
+    const blocked = this.report.ids.includes(id)
+    const targets = this.report.fields.filter((f) => f.counts.has(id)).map((f) => f.target.name)
+    this.spot.textContent = id + (blocked ? ' · ' + targets.join(' + ') : '')
+    this.spot.style.left = (v.x + 1) * 50 + '%'
+    this.spot.style.top = (1 - v.y) * 50 + '%'
+    this.spot.classList.toggle('left', v.x > 0)
+    this.spot.classList.toggle('obstacle', blocked)
+    this.spot.hidden = false
   }
   queue(refresh = false) {
     this.refresh ||= refresh
@@ -145,6 +192,8 @@ export class Hall {
     this.queue()
   }
   update(state, room, report, mode) {
+    this.spot.hidden = true
+    this.tops = {}
     if (this.scene) {
       this.scene.traverse((o) => {
         o.geometry?.dispose()
@@ -156,6 +205,14 @@ export class Hall {
       this.screen.dispose()
     }
     const reframe = !this.room || this.room.width !== room.width || this.room.end !== room.end
+    const moving =
+      this.mode === mode &&
+      this.up !== state.up &&
+      !reframe &&
+      (mode === 'hall' || mode === 'eye') &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.up = state.up
+    this.motion = moving ? { parts: [], start: 0 } : null
     this.room = room
     this.mode = mode
     this.controls.enabled = mode === 'hall'
@@ -164,8 +221,9 @@ export class Hall {
       { width: W, end, seats } = room
     const eyeOnly = (this.eyeOnly = new T.Group()),
       hallOnly = (this.hallOnly = new T.Group())
-    scene.add(eyeOnly, hallOnly, new T.HemisphereLight(0xfffcf9, 0xede4de, 1.88))
-    const sun = (this.light = new T.DirectionalLight(0xfff7e9, 2.32))
+    const shell = (this.shell = new T.Group())
+    scene.add(shell, eyeOnly, hallOnly, new T.HemisphereLight(0xe0edff, 0xffd6ca, 1.47))
+    const sun = (this.light = new T.DirectionalLight(0xfff2dd, 2.06))
     sun.position.set(-6, 15, 8)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
@@ -174,8 +232,18 @@ export class Hall {
     sun.shadow.bias = -0.00028
     sun.shadow.normalBias = 0.012
     sun.shadow.radius = 4
-    scene.add(sun)
+    sun.shadow.camera.updateProjectionMatrix()
+    const rim = new T.DirectionalLight(0xb4d6ff, 0.87)
+    rim.position.set(4, 5, -7)
+    scene.add(sun, rim)
+    for (const { target } of report.fields) {
+      const spot = new T.SpotLight(0xffedd4, 21, 7, 0.42, 0.88)
+      spot.position.set(target.x * 0.78, p.stage + 4.1, 1.1)
+      spot.target.position.set(target.x, p.stage + 0.8, target.z)
+      scene.add(spot, spot.target)
+    }
     const batches = new Map()
+    let pose
     function item(shape, color, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0, group = scene) {
       const key = shape + '-' + group.id
       if (!batches.has(key)) batches.set(key, { shape, group, items: [] })
@@ -184,7 +252,7 @@ export class Hall {
         new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz)),
         vec(w, h, d),
       )
-      batches.get(key).items.push([mat, new T.Color(color)])
+      batches.get(key).items.push([mat, new T.Color(color), pose])
     }
     const box = (...a) => item('box', ...a),
       soft = (...a) => item('soft', ...a),
@@ -192,11 +260,32 @@ export class Hall {
       cyl = (...a) => item('cyl', ...a)
     const blob = (x, y, z, w, d) => item('shade', 0xffffff, x, y + 0.009, z, w, 1, d)
     const deck = p.stage
+    // The cutaway hides the roof and walls in the overhead view.
+    const roof = deck + 4.82
+    box(0x232f4a, 0, roof / 2, -2.98, W + 0.8, roof, 0.18, 0, 0, 0, shell)
+    for (const dir of [-1, 1]) {
+      box(0x334261, dir * (W / 2 + 0.24), roof / 2, end / 2, W * 0.012, roof, end + 6, 0, 0, 0, shell)
+      for (let z = -2.4; z < end; z += 0.25)
+        box(0x605047, dir * (W / 2 + 0.116), roof / 2, z, 0.09, roof, 0.136, 0, 0, 0, shell)
+    }
+    for (let z = -2.86; z < end + 1; z += 0.34)
+      box(0x38435b, 0, roof, z, W + 0.55, 0.12, 0.31, 0, 0, 0, shell)
+    for (let x = -Math.floor(W / 3) * 1.5; x < W / 2; x += 1.5) {
+      box(0x354261, x, deck + 4.12, -2.82, 1.466, 1.02, 0.14, 0, 0, 0, shell)
+      cyl(0x151d34, x, deck + 4.39, -2.04, 0.167, 0.34, 0.167, 0.46, 0, 0, shell)
+      cyl(0xead097, x, deck + 4.24, -2.115, 0.145, 0.023, 0.145, 0.46, 0, 0, shell)
+    }
+    box(0x182134, 0, deck + 4.62, -2.04, W + 0.3, 0.093, 0.09, 0, 0, 0, shell)
     const maple = 0xd5a372,
       metal = 0x263348
     box(0xdddcd8, 0, -0.155, (end - 1.62) / 2, W, 0.29, end + 4.18)
     box(0xf7f5ee, 0, -0.018, (end - 1.62) / 2, W + 0.025, 0.054, end + 4.2)
-    box(0xe6e4df, 0, 0.01, (end + 1) / 2, p.aisle, 0.014, end + 1.48)
+    const runner = p.aisle - 0.12
+    box(0x344c86, 0, 0.012, (end + 1.22) / 2, runner, 0.018, end + 1.18)
+    for (const side of [-1, 1]) {
+      box(0xd8b16a, side * (runner / 2 - 0.073), 0.022, (end + 1.22) / 2, 0.023, 0.004, end + 1.18)
+      box(0x243869, side * (runner / 2 - 0.035), 0.022, (end + 1.22) / 2, 0.028, 0.004, end + 1.18)
+    }
     box(0x9e7351, 0, deck / 2, -1.4, W - 0.28, deck, 2.8)
     for (let x = -W / 2 + 0.23; x < W / 2 - 0.14; x += 0.115)
       box(maple, x, deck / 2, 0, 0.099, deck - 0.09, 0.04)
@@ -213,7 +302,11 @@ export class Hall {
         0.216,
       )
     }
-    box(0xe7ba8b, 0, deck + 3.56, -2.63, W - 0.2, 0.075, 0.48)
+    box(0xb47e51, 0, deck + 3.56, -2.63, W - 0.2, 0.075, 0.48)
+    box(0x674733, 0, deck + 3.48, -2.41, W - 0.23, 0.1, 0.08)
+    box(0xffdf96, 0, deck + 3.47, -2.36, W - 0.26, 0.035, 0.04)
+    box(0x956244, 0, deck - 0.035, 0.055, W - 0.14, 0.094, 0.073)
+    box(0xffdf96, 0, deck - 0.06, 0.095, W - 0.14, 0.023, 0.031)
     const sw = Math.min(W - 2.66, 7.3)
     box(0x222632, 0, deck + 1.92, -2.32, sw + 0.09, sw * 0.4 + 0.09, 0.14)
     this.screen = backdrop(p.name === 'Graduation hall' ? 'Class of 2027' : p.name)
@@ -224,6 +317,18 @@ export class Hall {
     panel.position.set(0, deck + 1.92, -2.22)
     scene.add(panel)
     for (const side of [-1, 1]) {
+      if (W - sw > 3.9) {
+        const flagX = side * (sw / 2 + (W - sw) * 0.215)
+        const flagWidth = Math.min(0.77, (W - sw) * 0.155)
+        box(0x182f6a, flagX, deck + 2.5, -2.34, flagWidth, 1.82, 0.045)
+        cyl(0xeac679, flagX, deck + 3.4, -2.31, 0.036, flagWidth + 0.2, 0.036, 0, 0, Math.PI / 2)
+        for (const dx of [-1, 1]) {
+          box(0xf4cd72, flagX + dx * (flagWidth / 2 - 0.05), deck + 2.5, -2.31, 0.022, 1.78, 0.02)
+          box(0xffcf68, flagX, deck + 2.75, -2.3, 0.23, 0.23, 0.02, 0, 0, dx * 0.39)
+        }
+        for (let j = 0; j < 2; j++)
+          box(0xe4b554, flagX, deck + 1.67 + j * 0.105, -2.3, flagWidth, 0.045, 0.02)
+      }
       const x = side * (W / 2 - 0.77)
       for (let i = 0; i < 4; i++)
         box(0xe3b78a, x, (deck * (4 - i)) / 10, 0.16 + i * 0.27, 1.14, (deck * (4 - i)) / 5, 0.29)
@@ -329,7 +434,9 @@ export class Hall {
                 ? 0x7792c9
                 : 0x4e6385
       blob(x, 0.015, z, 0.97, 1.06)
-      item('hit', 0xffffff, x, 0.505, z, bay ? 0.95 : 0.58, 1, 0.67)
+      const H = height(p, s, up && !volunteer)
+      const top = (this.tops[id] = !empty && !chosen && (block || this.full) ? H : 1)
+      item('hit', 0xffffff, x, top / 2, z, bay ? 0.95 : 0.54, top, 0.48)
       if (!bay) {
         for (const a of [-0.25, 0.25]) {
           box(metal, x + a, 0.284, z, 0.04, 0.51, 0.36)
@@ -356,13 +463,71 @@ export class Hall {
         }
       }
       if (!empty && !chosen) {
-        const H = height(p, s, up && !volunteer)
         const group = block ? scene : eyeOnly
-        const col = block ? 0xff9246 : s.bay ? 0x466ecb : volunteer ? 0x359982 : 0xb8c2d0
-        const h = H - 0.235 - 0.48
-        item('body', col, x, 0.48 + h / 2, z, 0.218, h, 0.129, 0, 0, 0, group)
+        const hue = (s.r * 11 + Number(id.slice(1))) % 4
+        const col = block
+          ? 0xff8a37
+          : bay
+            ? 0x5985ef
+            : volunteer
+              ? 0x29a889
+              : [0xadbdd6, 0x859abd, 0xc6cfe2, 0x98acc2][hue]
+        const upright = up && !volunteer && !bay && !s.companion
+        const bottom = upright ? Math.max(0.54, H - 0.895) : 0.48
+        const oldH = height(p, s, !up && !volunteer)
+        const oldBottom = up ? 0.48 : Math.max(0.54, oldH - 0.895)
+        const easePart = (part) => {
+          pose =
+            moving && !bay && !s.companion && !volunteer
+              ? { part, dy: oldH - H, db: oldBottom - bottom, lag: s.r * 8 + hue * 17 }
+              : null
+        }
+        if (!bay)
+          for (const dir of [-1, 1]) {
+            const xx = x + dir * 0.092
+            const trouser = block ? 0xb25a31 : 0x485875
+            easePart('leg')
+            soft(trouser, xx, bottom / 2 + 0.03, z - 0.06, 0.16, bottom, 0.155, 0, 0, 0, group)
+            pose = null
+            soft(0x293242, xx, 0.07, z - 0.112, 0.154, 0.11, 0.25, 0, 0, 0, group)
+          }
+        const h = H - 0.235 - bottom
+        easePart('shirt')
+        item('body', col, x, bottom + h / 2, z, 0.182, h, 0.129, 0, 0, 0, group)
+        for (const dir of [-1, 1]) {
+          const sleeve = new T.Color(col).multiplyScalar(0.84)
+          item(
+            'body',
+            sleeve,
+            x + dir * 0.166,
+            bottom + h / 2,
+            z - 0.005,
+            0.052,
+            h,
+            0.073,
+            0,
+            0,
+            0,
+            group,
+          )
+        }
+        easePart('head')
         cyl(col, x, H - 0.24, z, 0.09, 0.074, 0.087, 0, 0, 0, group)
-        oval(block ? 0xffac66 : 0xc9cfd9, x, H - 0.135, z, 0.105, 0.135, 0.105, 0, 0, 0, group)
+        oval(block ? 0xffaf68 : 0xd6dbe4, x, H - 0.135, z, 0.105, 0.135, 0.105, 0, 0, 0, group)
+        oval(
+          block ? 0xc36127 : volunteer ? 0x267766 : [0x626e89, 0x556685, 0x818da2, 0x657592][hue],
+          x,
+          H - 0.105,
+          z + 0.009,
+          0.104,
+          0.104,
+          0.096,
+          0,
+          0,
+          0,
+          group,
+        )
+        pose = null
       }
     }
     this.pickables = []
@@ -403,12 +568,14 @@ export class Hall {
               map: shape === 'wood' ? this.textures[1] : null,
             })
       const mesh = new T.InstancedMesh(geo, mat, items.length)
-      items.forEach(([m, c], i) => {
+      items.forEach(([m, c, part], i) => {
+        if (part) this.motion.parts.push({ mesh, m, i, ...part })
         mesh.setMatrixAt(i, m)
         mesh.setColorAt(i, c)
       })
       mesh.receiveShadow = mesh.castShadow = shape !== 'shade'
-      if (group === eyeOnly) mesh.castShadow = false
+      if (group === shell) mesh.castShadow = false
+      if (group === eyeOnly) mesh.castShadow = !!this.full
       if (shape === 'hit') {
         mesh.visible = false
         this.pickables.push(mesh)
@@ -443,7 +610,36 @@ export class Hall {
     this.renderer.shadowMap.needsUpdate = true
     this.queue(true)
   }
-  draw() {
+  compare(views) {
+    const frame = document.querySelector('.compare-photo')
+    if (!frame.clientHeight || !frame.clientWidth) return
+    const aspect = frame.clientWidth / frame.clientHeight
+    const bounds = views.map(({ report }) => {
+      const { o, fields } = report
+      const [a, b] = fields.map((f) => f.target)
+      const camera = this.eye
+      camera.position.set(o.x, o.y, o.z)
+      camera.lookAt((a.x + b.x) / 2, (a.y + b.y) / 2, -0.8)
+      camera.updateMatrixWorld()
+      let extent = 0
+      for (const t of [a, b])
+        for (const dx of [-1, 1])
+          for (const dy of [-1, 1]) {
+            const v = vec(t.x + (dx * t.w) / 2, t.y + (dy * t.h) / 2, t.z).applyMatrix4(
+              camera.matrixWorldInverse,
+            )
+            extent = Math.max(extent, Math.abs(v.x / v.z) / aspect / 0.79, Math.abs(v.y / v.z) / 0.72)
+          }
+      return (2 * Math.atan(extent) * 180) / Math.PI
+    })
+    this.comparisonFov = Math.max(23, ...bounds)
+    views.forEach(({ data, room, report }, i) => {
+      this.update(data, room, report, 'compare')
+      this.draw(document.querySelectorAll('.compare-pane')[i])
+    })
+  }
+  draw(panel) {
+    if (this.mode === 'compare' && !panel) return
     const { el, thumb, renderer: r, scene, cam, eye, report } = this
     const w = el.clientWidth,
       h = el.clientHeight
@@ -451,6 +647,31 @@ export class Hall {
     const ratio = Math.min(devicePixelRatio, 1.7)
     const rw = Math.round(w * ratio),
       rh = Math.round(h * ratio)
+    if (this.motion) {
+      const now = performance.now()
+      this.motion.start ||= now
+      let active = false
+      const temp = new T.Matrix4()
+      for (const { mesh, m, i, part, dy, db, lag } of this.motion.parts) {
+        const t = Math.min(1, Math.max(0, (now - this.motion.start - lag) / 465))
+        if (t < 1) active = true
+        const f = 1 - t * t * (3 - 2 * t)
+        const matrix = temp.copy(m)
+        if (part === 'leg') {
+          matrix.elements[5] += db * f
+          matrix.elements[13] += (db * f) / 2
+        } else if (part === 'shirt') {
+          matrix.elements[5] += (dy - db) * f
+          matrix.elements[13] += ((dy + db) * f) / 2
+        } else matrix.elements[13] += dy * f
+        mesh.setMatrixAt(i, matrix)
+        mesh.instanceMatrix.needsUpdate = true
+      }
+      if (!active) {
+        this.motion = null
+        r.shadowMap.needsUpdate = true
+      } else this.queue(true)
+    }
     const seatView = (width, height) => {
       const { o, fields } = report
       const [a, b] = fields.map((f) => f.target)
@@ -463,12 +684,44 @@ export class Hall {
       )
       eye.updateProjectionMatrix()
       this.hallOnly.visible = false
+      this.shell.visible = true
       this.eyeOnly.visible = true
       r.setSize(width, height, false)
       r.setClearColor(0xf0f1f4, 1)
-      r.render(scene, eye)
+      if (!panel) r.render(scene, eye)
     }
-    if (this.refresh) {
+    // With an oblique view the two extreme corners can be on the same edge.
+    const outline = (t) => {
+      const pts = [-1, 1].flatMap((dx) =>
+        [-1, 1].map((dy) => vec(t.x + (dx * t.w) / 2, t.y + (dy * t.h) / 2, t.z).project(eye)),
+      )
+      const xx = pts.map((v) => (1 + v.x) * 50),
+        yy = pts.map((v) => (1 - v.y) * 50)
+      const x = Math.min(...xx),
+        y = Math.min(...yy)
+      return `left:${x}%;top:${y}%;width:${Math.max(...xx) - x}%;height:${Math.max(...yy) - y}%`
+    }
+    if (panel) {
+      // The two pictures use the same lens. Render both from the actual eye
+      // points into separate buffers before replacing the scene.
+      const out = panel.querySelector('canvas')
+      const box = out.parentElement
+      const width = Math.round(box.clientWidth * ratio),
+        height = Math.round(box.clientHeight * ratio)
+      if (!width || !height) return
+      seatView(width, height)
+      eye.fov = this.comparisonFov
+      eye.updateProjectionMatrix()
+      r.render(scene, eye)
+      out.width = width
+      out.height = height
+      out.getContext('2d').drawImage(el, 0, 0)
+      panel.querySelectorAll('.frame').forEach((element, i) => {
+        element.style.cssText = outline(report.fields[i].target)
+      })
+      return
+    }
+    if (this.refresh && thumb.isConnected) {
       seatView(840, 420)
       thumb.width = 840
       thumb.height = 420
@@ -480,21 +733,10 @@ export class Hall {
       const annotations = document.querySelector('#targets')
       annotations.replaceChildren()
       for (const [i, { target: t, counts }] of report.fields.entries()) {
-        const a = vec(t.x - t.w / 2, t.y + t.h / 2, t.z).project(eye)
-        const b = vec(t.x + t.w / 2, t.y - t.h / 2, t.z).project(eye)
         const el = document.createElement('button')
         el.dataset.action = 'target' + i
         el.className = 'outline ' + (counts.size ? 'obstructed' : '')
-        el.style.cssText =
-          'left:' +
-          (1 + a.x) * 50 +
-          '%;top:' +
-          (1 - a.y) * 50 +
-          '%;width:' +
-          (b.x - a.x) * 50 +
-          '%;height:' +
-          (a.y - b.y) * 50 +
-          '%'
+        el.style.cssText = outline(t)
         const label = document.createElement('span')
         label.textContent = t.name
         el.append(label)
@@ -510,11 +752,24 @@ export class Hall {
       ) * 0.5
     Object.assign(cam, { top: k, bottom: -k, left: (-k * w) / h, right: (k * w) / h })
     cam.updateProjectionMatrix()
-    this.eyeOnly.visible = false
+    this.eyeOnly.visible = !!this.full
+    this.shell.visible = false
     this.hallOnly.visible = true
     r.setSize(rw, rh, false)
     r.setClearColor(0xffffff, 0)
     r.render(scene, cam)
+    const cast = document.querySelector('#cast')
+    const anchors = report.fields.map(({ target: t }) => vec(t.x, t.y + 0.15, t.z).project(cam))
+
+    Array.from(cast.children).forEach((label, i) => {
+      const v = anchors[i]
+      const side = anchors[0].x <= anchors[1].x === (i === 0) ? -1 : 1
+      label.style.left = (v.x + 1) * 50 + '%'
+      label.style.top = (1 - v.y) * 50 + '%'
+      label.style.setProperty('--step', side * 20 + 'px')
+      label.classList.toggle('west', side < 0)
+      label.hidden = ((1 - v.y) * h) / 2 < 155 || Math.abs(v.x) > 0.77
+    })
     for (const b of this.markers.children) {
       const s = this.room.byId[b.dataset.bay]
       const q = vec(s.x, 1.15, s.z).project(cam)

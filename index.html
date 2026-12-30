@@ -12,7 +12,7 @@
       <div class="brand"><img src="./mark.svg?inline" alt="" width="34" height="34" />Rowlight</div>
       <div class="divider"></div>
       <button id="venue" data-action="venues"></button>
-      <span id="history"></span>
+      <span id="capacity"></span><span id="history"></span>
       <span class="spacer"></span>
       <button
         data-action="guide"
@@ -25,7 +25,7 @@
       <button data-action="edit" class="border">
         <i data-lucide="sliders-horizontal"></i>Edit venue
       </button>
-      <button data-action="export" class="primary"><i data-lucide="download"></i>Export plan</button>
+      <button data-action="export" class="border"><i data-lucide="download"></i>Export plan</button>
     </header>
     <main>
       <section id="workspace" aria-label="Venue">
@@ -35,8 +35,12 @@
           aria-label="3D sightline model. Use the seating plan for keyboard access to each position."
         ></canvas>
         <div id="markers"></div>
+        <div id="cast"></div>
+        <div id="spot" aria-hidden="true" hidden></div>
+        <div id="twins"></div>
         <div id="targets"></div>
         <div id="floor"></div>
+        <div id="crowd-view"></div>
         <div id="tools"></div>
         <div id="legend"></div>
         <div id="notice" role="status"></div>

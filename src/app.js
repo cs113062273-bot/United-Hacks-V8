@@ -1,4 +1,5 @@
 import './style.css'
+import './studio.css'
 import {
   createIcons,
   ChevronDown,
@@ -35,7 +36,7 @@ import {
   Hand,
   MicVocal,
   ChevronLeft,
-  Move3d,
+  Columns2,
 } from 'lucide'
 import { Hall } from './hall'
 import { layout, examples, limits, inspect, firstObstruction, exposure, rowsOf } from './engine'
@@ -76,7 +77,7 @@ const icons = {
   Hand,
   MicVocal,
   ChevronLeft,
-  Move3d,
+  Columns2,
 }
 const $ = (s) => document.querySelector(s),
   icon = (name) => `<i data-lucide="${name}"></i>`
@@ -198,6 +199,7 @@ function toast(msg) {
   timer = setTimeout(() => ($('#notice').textContent = ''), 3500)
 }
 function persist() {
+  if (preview) return
   if (location.hash) history.replaceState(null, '', location.pathname + location.search)
   try {
     localStorage.setItem('rowlight-1', encodeURIComponent(JSON.stringify({ ...state, view: mode })))
@@ -225,19 +227,70 @@ function audience(up) {
     'crowd',
   )
 }
-function readouts(p) {
-  return report.fields
-    .map((f, i) => {
-      const blocked = f.counts.size > 0
-      return button(
-        'target' + i,
-        `<span class="targeticon">${icon(i ? 'hand' : 'mic-vocal')}</span><span>${f.target.name}<small>${i ? 'Signing area' : 'Face'}</small></span>
-    <span class="result ${blocked ? 'warn' : ''}">${icon(blocked ? 'triangle-alert' : 'check-circle-2')}${blocked ? 'Blocked' : 'Clear'}</span>${icon('chevron-right')}`,
-        'target',
-      )
-    })
-    .join('')
+function signal(f, i, side = '') {
+  const blocked = f.counts.size > 0
+  const label = blocked
+    ? f.blocked === f.rays.length
+      ? 'Blocked'
+      : f.blocked
+        ? 'Partial'
+        : 'Edge'
+    : 'Clear'
+  const cells = f.rays.map((r) => `<i class="${r.hits.length ? 'occluded' : ''}"></i>`).join('')
+  return button(
+    side + 'target' + i,
+    `<span class="mask" aria-hidden="true">${cells}</span><span>${f.target.name}<small>${i ? 'Signing area' : 'Face'}</small></span>
+  <span class="result ${blocked ? 'warn' : ''}">${icon(blocked ? 'triangle-alert' : 'check-circle-2')}${label}</span>${icon('chevron-right')}`,
+    'target',
+  )
 }
+function snapshot(data) {
+  const { p, held, stay, up, bay } = data
+  const room = layout(p)
+  const all = inspect(p, room, up, held, 13, stay)
+  const other = inspect(p, room, !up, held, 0, stay)
+  return { data, room, report: all[bay], good: all.filter((c, i) => c.clear && other[i].clear).length }
+}
+let comparison,
+  priorMode = 'hall'
+function compareViews() {
+  const start = { ...state, p: { ...state.p, drift: plan.p.drift, margin: plan.p.margin } }
+  const end = applyPlan(state, plan)
+  comparison = [snapshot(start), snapshot(end)]
+  const [a, b] = comparison
+  const { up, bay } = end
+  $('#twins').innerHTML = comparison
+    .map(
+      ({ report }, i) => `<section class="compare-pane">
+    <div class="row shotname"><span>${i ? 'Proposed' : 'Before'} <b>${report.seat.id}</b></span><small>${report.o.y.toFixed(2)} m eye level</small></div>
+    <div class="compare-photo"><canvas aria-label="View from ${report.seat.id}"></canvas>
+    ${report.fields.map((f, j) => `<button class="frame ${f.counts.size ? 'obstructed' : ''}" data-action="${i ? 'new' : 'old'}target${j}" aria-label="${f.target.name} from ${report.seat.id}"></button>`).join('')}</div>
+    <div class="shotdata">${report.fields.map((f, j) => signal(f, j, i ? 'new' : 'old')).join('')}</div>
+  </section>`,
+    )
+    .join('')
+  const total = room.seats.length
+  const summary = (label, from, to) =>
+    `<div class="compare-line"><span>${label}</span><span>${from}</span>${icon('arrow-right')}<strong>${to}</strong></div>`
+  const tabs = b.room.bays.map((dest, i) => {
+    const source = a.room.bays[i]
+    const label = source.id === dest.id ? dest.id : source.id + ' ' + icon('arrow-right') + ' ' + dest.id
+    return button('bay' + i, label, bay === i ? 'active' : '', `aria-pressed="${bay === i}"`)
+  })
+  $('aside').innerHTML = `<div class="inspect review">
+    <div class="row">${button('adjust-plan', icon('arrow-left') + 'Adjust plan', 'back')}${button('cancel', 'Cancel', 'back')}</div>
+    <div class="heading"><h1>Compare views</h1>${tool('method', 'info', 'Model assumptions')}</div>
+    <h2>Wheelchair space</h2><div class="baytabs pairs">${tabs.join('')}</div>
+    <h2>Audience posture</h2>${audience(up)}
+    <div class="delta">${summary('Spaces clear', a.good + ' / 4', b.good + ' / 4')}${summary('Places kept', total - start.held.length, total - end.held.length)}${summary('Seated volunteers', start.stay.length, end.stay.length)}</div>
+    ${changes()}
+    </div><div class="actions"><div class="row" role="status"><strong>${b.good} of 4 spaces clear</strong><span class="subtle">Seated and standing</span></div>
+    ${button('apply', icon('check') + (plan.partial ? 'Apply partial plan' : 'Apply changes'), 'primary wide')}</div>`
+  hall.compare(comparison)
+}
+new ResizeObserver(() => {
+  if (preview && mode === 'compare' && comparison) hall.compare(comparison)
+}).observe(workspace)
 function bayTabs() {
   return `<div class="baytabs">${all.map((c, i) => button('bay' + i, icon('accessibility') + c.seat.id, state.bay === i ? 'active' : '', `aria-pressed="${state.bay === i}" aria-label="Space ${c.seat.id}, ${c.clear ? 'clear' : 'blocked'}"`)).join('')}</div>`
 }
@@ -252,6 +305,13 @@ function render() {
   const both = inspect(p, room, !up, held, 0, stay)
   const good = all.filter((c, i) => c.clear && both[i].clear).length
   const distance = Math.hypot(p.signer - seat.x, seat.z + 0.73)
+  $('#capacity').textContent = room.seats.length - held.length + ' places · ' + p.rows + ' rows'
+  $('#cast').innerHTML =
+    mode === 'hall'
+      ? report.fields
+          .map((f, i) => button('target' + i, icon(i ? 'hand' : 'mic-vocal') + f.target.name, 'callout'))
+          .join('')
+      : ''
   $('#venue').innerHTML = escape(p.name) + icon('chevron-down')
   $('#history').innerHTML =
     tool('undo', 'undo-2', 'Undo', !historyBack.length || preview) +
@@ -262,13 +322,23 @@ function render() {
   $('#view').innerHTML = segmented(
     hall
       ? [
-          ['hall', 'box', '3D view'],
+          ...(preview ? [['compare', 'columns-2', 'Compare']] : []),
+          ['hall', 'box', '3D hall'],
           ['eye', 'eye', 'Seat view'],
           ['plan', 'grid-2x2', 'Seating plan'],
         ]
       : [['plan', 'grid-2x2', 'Seating plan']],
     mode,
   )
+  $('#crowd-view').innerHTML =
+    mode === 'hall'
+      ? button(
+          'full',
+          icon('users') + (hall.full ? 'Show blockers only' : 'Show full audience'),
+          'border',
+          `aria-pressed="${!!hall.full}"`,
+        )
+      : ''
   $('#tools').innerHTML =
     mode === 'hall'
       ? tool('out', 'minus', 'Zoom out') +
@@ -286,8 +356,14 @@ function render() {
       ? `<div><b>${seat.id}</b> · Eye level ${report.o.y.toFixed(2)} m · ${up ? 'Standing' : 'Seated'} audience</div>`
       : `<span><i class="dot bay"></i>Wheelchair space</span><span><i class="dot block"></i>Obstruction</span>${stay.length ? '<span><i class="dot stay"></i>Stay seated</span>' : ''}${held.length ? '<span><i class="dot held"></i>Hold empty</span>' : ''}${locked.length ? '<span><i class="dot locked"></i>Locked</span>' : ''}`
   if (mode === 'plan') floor(data)
+  if (mode === 'compare' && preview) {
+    compareViews()
+    fixIcons()
+    return
+  }
+  $('#twins').replaceChildren()
   $('aside').innerHTML = `<div class="inspect">
-    ${preview ? button('cancel', icon('arrow-left') + 'Sightline check', 'back') : ''}
+    ${preview ? button('adjust-plan', icon('arrow-left') + 'Adjust plan', 'back') + button('cancel', 'Cancel', 'back') : ''}
     <div class="heading"><h1>${preview ? 'Review changes' : 'Sightline check'}</h1>${tool('method', 'info', 'How visibility is calculated')}</div>
     ${
       preview
@@ -307,7 +383,7 @@ function render() {
     <div class="row eyeheight">${button('heights', 'Eye level ' + report.o.y.toFixed(2) + ' m' + icon('chevron-down'), 'adjust', preview ? 'disabled' : '')}<span class="${distance > 10 ? 'far' : ''}">Interpreter ${distance.toFixed(1)} m away</span></div>
     ${preview ? changes() : ''}
     <h2>Audience posture</h2>${audience(up)}
-    <div class="results">${readouts(p)}</div>
+    <div class="results">${report.fields.map((f, i) => signal(f, i)).join('')}</div>
     ${
       preview
         ? ''
@@ -321,7 +397,11 @@ function render() {
     <div class="row" role="status"><strong>${good} of 4 spaces clear</strong><span class="subtle">Seated and standing</span></div>
     ${
       preview
-        ? button('apply', icon('check') + 'Apply changes', 'primary wide')
+        ? button(
+            'apply',
+            icon('check') + (plan.partial ? 'Apply partial plan' : 'Apply changes'),
+            'primary wide',
+          )
         : good === 4
           ? button('export', icon('download') + 'Export plan', 'primary wide')
           : button('solve', 'Find a clear view ' + icon('arrow-right'), 'primary wide')
@@ -331,11 +411,30 @@ function render() {
     $('.thumb')?.prepend(thumb)
     hall.update(data, room, report, mode)
   }
+  for (const chip of document.querySelectorAll('aside .chips button')) {
+    const locate = (show) => {
+      if (mode === 'hall') hall.locate(show ? chip.textContent : null)
+      if (mode === 'plan')
+        $('#floor [data-action="seat:' + chip.textContent + '"]').classList.toggle('traced', show)
+    }
+    chip.onmouseenter = chip.onfocus = () => locate(true)
+    chip.onmouseleave = chip.onblur = () => locate(false)
+  }
   fixIcons()
 }
 function floor(data) {
   const { p, held, stay, locked } = data
-  $('#floor').innerHTML = `<div class="planwrap"><div class="stage">Stage</div>
+  const mark = (f, i) => {
+    const x = 50 + (100 * f.target.x) / room.width
+    const start = f.target.x < report.fields[1 - i].target.x ? 24 : 76
+    const ids = [...f.counts.keys()]
+    const label = f.target.name + ' · ' + offset(f.target.x)
+    return `<button class="stage-mark" style="left:${start}%" data-action="target${i}" aria-label="${label}. ${ids.length ? 'Blocked by ' + ids.join(', ') : 'Clear'}">${icon(i ? 'hand' : 'mic-vocal')}${label}</button>
+       <svg class="leader" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path d="M ${start} 0 L ${start} 4 L ${x} 16 L ${x} 20"/></svg>
+       <span class="tape" style="left:${x}%"></span>`
+  }
+  $('#floor').innerHTML =
+    `<div class="planwrap"><div class="stage"><span class="centerline">Stage</span>${report.fields.map(mark).join('')}</div>
     <div class="grid" style="--n:${p.bank};--gap:${p.aisle * 25}px;--dy:${p.pitch * 6}px">${room.seats
       .map((s, i) => {
         let kind = s.bay
@@ -363,13 +462,22 @@ function floor(data) {
                   ? icon('lock')
                   : '') + s.id,
             kind,
-            `aria-label="${s.id} ${kind || 'standard'}" title="${s.id} ${kind}"`,
+            `aria-label="${s.id} ${kind || 'standard'}" title="${s.id} ${kind}" data-id="${s.id}"`,
           )
         )
       })
       .join('')}</div>
     <p>${p.rows * p.bank * 2 - held.length} places · ${preview ? (before ? 'Original seating' : 'Proposed seating') : 'Select a seat to change its assignment.'}</p>
     </div>`
+  document.querySelectorAll('#floor .stage-mark').forEach((el, i) => {
+    const link = (show) => {
+      for (const seat of document.querySelectorAll('#floor .block')) {
+        seat.classList.toggle('traced', show && report.fields[i].counts.has(seat.dataset.id))
+      }
+    }
+    el.onmouseenter = el.onfocus = () => link(true)
+    el.onmouseleave = el.onblur = () => link(false)
+  })
 }
 function pairMoves(from, to) {
   const next = layout(to).bays
@@ -382,7 +490,9 @@ function changes() {
   const released = plan.release
     ? (state.suggested ?? []).filter((id) => !add.includes(id) && !wait.includes(id))
     : free
-  const agreed = plan.release ? 0 : state.stay.filter((id) => !free.includes(id) && !add.includes(id)).length
+  const agreed = plan.release
+    ? 0
+    : state.stay.filter((id) => !free.includes(id) && !add.includes(id)).length
   const moves = pairMoves(state.p, p)
   return `<div class="summary"><h2>${before ? 'Proposed changes' : 'Floor crew instructions'}</h2>
     <p>Speaker <b>${offset(p.speaker)}</b> · Interpreter <b>${offset(p.signer)}</b></p>
@@ -474,7 +584,7 @@ function propose({
   margin = state.p.margin,
   release = false,
   pairs = rowsOf(state.p),
-  tab = 'height',
+  tab = 'rows',
 } = {}) {
   const now = rowsOf(state.p),
     moving = String(pairs) !== String(now)
@@ -487,6 +597,7 @@ function propose({
     solve({ ...p, margin: level }, place, { ...base, fixed: policy.fixed }),
   )
   const cap = Math.max(0, ...variants.map((v) => (v[0].conflicts.length ? 0 : v[0].wait.length)))
+  const maxNew = Math.max(15, cap, Number.isFinite(policy.limit) ? policy.limit : 0) + 1
   const count = (list) => list.reduce((total, a) => total + a.count, 0).toLocaleString('en-US')
   const steps = [...new Set([0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, drift])].sort((a, b) => a - b)
   const again = (next) => propose({ drift, margin, release, pairs, tab, ...next })
@@ -495,21 +606,30 @@ function propose({
     volunteers: from.stay.length - a.relieved + a.wait.length,
   })
   open(
-    'Plan for all four spaces',
+    'Compare seating options',
     `<div class="choices">
     <section>
     <h2>Stage and seating</h2>
     <label class="toggle"><input type="checkbox" id="flex" ${!policy.fixed ? 'checked' : ''}>Allow new stage marks</label>
     <label class="toggle">Movement per mark<select id="drift">${steps.map((d) => `<option value="${d}" ${d === drift ? 'selected' : ''} ${Math.abs(p.speaker - p.signer) + 1e-9 < 1.1 + 2 * d ? 'disabled' : ''}>${d ? '±' + Math.round(d * 100) + ' cm' : 'Stand still'}</option>`).join('')}</select></label>
     ${state.suggested?.length ? `<label class="toggle"><input type="checkbox" id="release" ${fresh ? 'checked' : ''} ${moving ? 'disabled' : ''}>Replace all ${state.suggested.length} earlier suggestions</label>` : ''}
-    ${
-      cap
-        ? `<label class="toggle" for="vol">New volunteers you can ask <b id="volcount"></b></label>
-    <input type="range" id="vol" min="0" max="${cap}" step="1" value="${Math.min(cap, policy.limit)}">
-    <div class="row subtle"><span>None</span><span>As many as needed</span></div>`
-        : ''
-    }
-    <p class="small">Your own seat assignments stay fixed. Each wheelchair guest and companion stay together.</p>
+    <label class="toggle" for="vol">New volunteer limit <b id="volcount"></b></label>
+    <input type="range" id="vol" min="0" max="${maxNew}" step="1" value="${Math.min(maxNew, policy.limit)}">
+    <div class="row subtle"><span>None</span><span>As many as needed</span></div>
+    <div class="row-sketch"><div class="mini-label">${icon('accessibility')} Wheelchair pairs <b>${moving ? 'Proposed' : 'Current'}</b></div>
+    <div class="mini"><div class="proscenium">Stage</div>${Array.from(
+      { length: p.rows },
+      (_, r) =>
+        `<div class="mini-row"><span>${letter(r)}</span>${place.seats
+          .filter((s) => s.r === r)
+          .map(
+            (s, i) =>
+              (i === p.bank ? '<span class="walk"></span>' : '') +
+              `<i class="${s.bay ? 'wheel' : s.companion ? 'partner' : ''}"></i>`,
+          )
+          .join('')}</div>`,
+    ).join('')}</div>
+    <div class="mini-key"><span>Wheelchair</span><span>Companion</span></div></div>
     </section>
     <section>
     ${segmented(
@@ -526,7 +646,7 @@ function propose({
     <div class="bands" role="group" aria-label="Height buffer">
     <div><span>Buffer</span><span>Places kept</span><span>Volunteers</span></div>
     ${levels.map((m, i) => `<button data-band="${i}" aria-pressed="${m === margin}"><b>+${Math.round(m * 100)} cm</b><span></span><span></span></button>`).join('')}</div>`
-        : `<p class="small">Best choice for each distance between the outer and aisle pairs. Ask the guests before moving them.</p>
+        : `<p class="small">Select a row pair to preview the trade-off. Move guests only with their agreement. Manual seats stay fixed.</p>
     <div class="bands rows" role="group" aria-label="Wheelchair rows"></div>`
     }
     </section></div>
@@ -540,7 +660,12 @@ function propose({
   const rate = (c) => {
     const best = allocate(c.set, policy.limit)[0]
     return best && !best.conflicts.length
-      ? { pairs: c.pairs, gap: spread(c.pairs), move: best.move, ...total(reconsider(state, true), best) }
+      ? {
+          pairs: c.pairs,
+          gap: spread(c.pairs),
+          move: best.move,
+          ...total(reconsider(state, true), best),
+        }
       : null
   }
   const better = (a, b) => b.kept - a.kept || a.volunteers - b.volunteers || a.move - b.move
@@ -548,9 +673,15 @@ function propose({
     const rows = variants.map((set) => allocate(set, policy.limit))
     const plans = rows[levels.indexOf(margin)]
     const options = plans.filter((a) => !a.conflicts.length)
-    const best = options.length ? plans[0] : (partials[policy.limit] ??= partial({ ...p, margin }, place, base, policy.fixed, policy.limit))
+    const best = options.length
+      ? plans[0]
+      : (partials[policy.limit] ??= partial({ ...p, margin }, place, base, policy.fixed, policy.limit))
     plan = best && { ...best, release: fresh }
-    if ($('#vol')) $('#volcount').textContent = Math.min(cap, policy.limit)
+    if ($('#vol')) {
+      const label = Number.isFinite(policy.limit) ? String(policy.limit) : 'No limit'
+      $('#volcount').textContent = label
+      $('#vol').setAttribute('aria-valuetext', label)
+    }
     document.querySelectorAll('[data-band]').forEach((el, i) => {
       const result = rows[i][0],
         bad = result.conflicts.length,
@@ -564,25 +695,42 @@ function propose({
     if (tab === 'rows') {
       const line = (c, label) =>
         `<button data-rows="${c.pairs}" aria-pressed="${String(c.pairs) === String(pairs)}"><b>${label}</b><span>${c.gap}</span><span>${c.kept ?? 'No plan'}</span><span>${c.volunteers ?? '—'}</span></button>`
-      const gaps = [...new Map(rated?.toReversed().map((c) => [c.gap, c])).values()].sort((a, b) => a.gap - b.gap)
+      const gaps = [...new Map(rated?.toReversed().map((c) => [c.gap, c])).values()].sort(
+        (a, b) => a.gap - b.gap,
+      )
       if (moving && !gaps.some((c) => String(c.pairs) === String(pairs)))
         gaps.push(rated?.find((c) => String(c.pairs) === String(pairs)) ?? { pairs, gap: spread(pairs) })
       const own = moving
-        ? allocate(solve({ ...state.p, drift, margin }, room, { ...reconsider(state, release), fixed: policy.fixed }), policy.limit)[0]
+        ? allocate(
+            solve({ ...state.p, drift, margin }, room, {
+              ...reconsider(state, release),
+              fixed: policy.fixed,
+            }),
+            policy.limit,
+          )[0]
         : plans[0]
       const current = {
         pairs: now,
         gap: spread(now),
         ...(!own.conflicts.length && total(reconsider(state, release), own)),
       }
+      const activeChoice = document.activeElement?.dataset.rows
+      const scroll = $('.rows').scrollTop
       $('.rows').innerHTML =
-        '<div><span>Outer and aisle</span><span>Rows apart</span><span>Places kept</span><span>Volunteers</span></div>' +
-        line(current, rowNames(now) + '<small>Now</small>') +
-        (rated ? gaps.map((c) => line(c, rowNames(c.pairs))).join('') : '<p class="small">Comparing every row…</p>')
+        '<div><span>Outer / aisle</span><span>Rows apart</span><span>Places kept</span><span>Volunteers</span></div>' +
+        line(current, rowNames(now) + '<small>Current</small>') +
+        (rated
+          ? gaps.map((c) => line(c, rowNames(c.pairs))).join('') ||
+            '<p class="small">No alternative rows clear all views.</p>'
+          : '<p class="small progress">Comparing every row…</p>')
+      $('.rows').scrollTop = scroll
+      if (activeChoice)
+        dialog.querySelector('.rows [data-rows="' + activeChoice + '"]')?.focus({ preventScroll: true })
     }
     // Prefer rows that keep at least the present distance between pairs.
     const wins = (rated ?? []).filter(
-      (c) => !options.length || c.kept > sum.kept || (c.kept === sum.kept && c.volunteers < sum.volunteers),
+      (c) =>
+        !options.length || c.kept > sum.kept || (c.kept === sum.kept && c.volunteers < sum.volunteers),
     )
     const tip = moving ? null : (wins.find((c) => c.gap >= spread(now)) ?? wins[0])
     const tipText = tip
@@ -591,26 +739,29 @@ function propose({
         ? ''
         : '<p class="tip small">Checking whether other wheelchair rows need fewer changes…</p>'
     const noMove = options.find((a) => !a.move)
-    const bump = levels[
-      rows.findLastIndex(
-        (row) =>
-          options.length &&
-          !row[0].conflicts.length &&
-          total(base, row[0]).kept === sum.kept &&
-          total(base, row[0]).volunteers <= sum.volunteers,
-      )
-    ]
-    const distance = best && Math.max(
-      ...place.bays.map((b) => Math.hypot(Math.abs(best.p.signer - b.x) + drift, b.z + 0.73)),
-    )
+    const bump =
+      levels[
+        rows.findLastIndex(
+          (row) =>
+            options.length &&
+            !row[0].conflicts.length &&
+            total(base, row[0]).kept === sum.kept &&
+            total(base, row[0]).volunteers <= sum.volunteers,
+        )
+      ]
+    const distance =
+      best &&
+      Math.max(...place.bays.map((b) => Math.hypot(Math.abs(best.p.signer - b.x) + drift, b.z + 0.73)))
     const empties = best && base.held.length - best.reopened + best.add.length
-    const news = base.stay.length ? `, ${best?.wait.length} of them new` : ''
+
     const marks = best
       ? `<div class="marks"><div class="row">Speaker <b>${offset(best.p.speaker)}</b></div><div class="row">Interpreter <b>${offset(best.p.signer)}</b></div></div>`
       : ''
+    const previewPlan = best && applyPlan(state, plan)
+    const newly = previewPlan?.stay.filter((id) => !state.stay.includes(id)).length
     $('.proposal').innerHTML = options.length
       ? `<div><h2>${empties ? 'Hold ' + empties + ' seat' + (empties === 1 ? '' : 's') + ' empty' : 'Keep all ' + sum.kept + ' places'}</h2>
-      <p>${sum.volunteers} seated volunteer${sum.volunteers === 1 ? '' : 's'}${news} · guests up to +${Math.round(margin * 100)} cm</p>
+      <p>${sum.volunteers} seated volunteer${sum.volunteers === 1 ? '' : 's'}${state.stay.length ? ' (' + newly + ' new)' : ''} · height buffer +${Math.round(margin * 100)} cm</p>
       ${moving ? `<p>Move the wheelchair pairs to rows ${rowNames(pairs)}.</p>` : ''}
       ${best.free.length && !fresh ? `<p>${best.free.length} earlier assignment${best.free.length === 1 ? '' : 's'} no longer needed.</p>` : ''}
       ${noMove && best.move ? `<p>Original marks need ${seatsText(base.held.length - noMove.reopened + noMove.add.length)} and ${people(total(base, noMove).volunteers)}.</p>` : ''}
@@ -624,9 +775,10 @@ function propose({
       count(options) +
       ' of ' +
       count(plans) +
-      ' stage layouts work. Ranked by empty seats, then volunteers, then movement.'
+      ' stage layouts fit. Fewer empty seats first, then fewer volunteers and less movement.'
     const review = dialog.querySelector('[data-action="review"]')
-    review.innerHTML = (options.length ? 'Preview changes' : 'Preview partial plan') + icon('arrow-right')
+    review.innerHTML =
+      (options.length ? 'Preview changes' : 'Preview partial plan') + icon('arrow-right')
     review.className = options.length ? 'primary' : 'border'
     review.hidden = !best
     dialog.querySelector('[data-action="showplan"]').hidden = !!options.length
@@ -645,10 +797,13 @@ function propose({
     if (!rowCache[key]) {
       const found = []
       let mark = performance.now()
-      for (const rows of rowChoices(p)) {
-        if (String(rows) === String(now)) continue
+      const layouts = rowChoices(p).filter((rows) => String(rows) !== String(now))
+      for (const rows of layouts) {
         found.push({ pairs: rows, set: rowPlans({ ...p, margin }, rows, state, policy.fixed) })
         if (performance.now() - mark > 24) {
+          const status = dialog.querySelector('.progress')
+          if (status)
+            status.textContent = `Checked ${found.length} of ${layouts.length} alternative row pairs…`
           await new Promise((done) => setTimeout(done))
           if (mine !== job) return
           mark = performance.now()
@@ -678,7 +833,7 @@ function propose({
     }
   if ($('#vol'))
     $('#vol').oninput = (e) => {
-      policy.limit = +e.target.value === cap ? Infinity : +e.target.value
+      policy.limit = +e.target.value === maxNew ? Infinity : +e.target.value
       quote()
     }
   $('#flex').onchange = () => {
@@ -810,10 +965,12 @@ function heights() {
   }
   $('input[name=eye' + state.bay + ']').focus()
 }
-function details(i) {
-  const f = report.fields[i]
+let detailSide = ''
+function details(i, source = report) {
+  detailSide = source === comparison?.[0].report ? 'old' : 'new'
+  const f = source.fields[i]
   open(
-    f.target.name + ' from ' + report.seat.id,
+    f.target.name + ' from ' + source.seat.id,
     `<p>${f.counts.size ? 'Blocked by ' + [...f.counts.keys()].join(', ') : 'Full target clear'} in the current posture.</p>
     <div class="matrix">${f.rays.map((r) => `<span class="${r.hits.length ? 'blocked' : ''}" title="${r.hits.join(', ') || 'Clear'}"></span>`).join('')}</div>
     ${f.counts.size && !f.blocked ? '<p class="far">An obstruction falls between the sample points. The full rectangle fails the check.</p>' : ''}
@@ -828,6 +985,10 @@ const actions = {
   edit,
   heights,
   solve: () => propose(),
+  full: () => {
+    hall.full = !hall.full
+    render()
+  },
   reset: () => hall.home(),
   in: () => hall.zoom(1.18),
   out: () => hall.zoom(0.85),
@@ -836,10 +997,15 @@ const actions = {
     persist()
     render()
   },
+  oldtarget0: () => details(0, comparison[0].report),
+  oldtarget1: () => details(1, comparison[0].report),
+  newtarget0: () => details(0, comparison[1].report),
+  newtarget1: () => details(1, comparison[1].report),
   target0: () => details(0),
   target1: () => details(1),
   showplan: () => {
     close()
+    if (preview && mode === 'compare') before = detailSide === 'old'
     mode = 'plan'
     render()
   },
@@ -849,14 +1015,29 @@ const actions = {
       `<p>Load an example or restore a plan from this computer.</p>${examples.map((p, i) => button('load' + i, `<div>${p.name}<small>${p.rows} rows · ${p.bank * 2 * p.rows} places</small></div>` + icon('chevron-right'), 'option')).join('')}
   <label class="file">Open saved plan<input type="file" accept=".json" id="file"></label><p id="invalid" role="alert"></p>`,
     ),
+  'adjust-plan': () => {
+    preview = false
+    mode = priorMode
+    render()
+    propose({
+      drift: plan.p.drift,
+      margin: plan.p.margin,
+      pairs: rowsOf(plan.p),
+      release: plan.release,
+      tab: 'rows',
+    })
+  },
   review: () => {
     close()
+    priorMode = mode
+    if (hall) mode = 'compare'
     preview = true
     before = false
     render()
     $('aside').scrollTop = 0
   },
   cancel: () => {
+    mode = priorMode
     preview = false
     render()
   },
@@ -869,6 +1050,7 @@ const actions = {
     render()
   },
   apply: () => {
+    if (mode === 'compare') mode = priorMode
     commit(applyPlan(state, plan))
     toast('Plan applied. Verify marks and volunteer agreements on site.')
   },
@@ -887,7 +1069,7 @@ const actions = {
   guide: () =>
     open(
       'Check an audience sightline',
-      `<p>Rowlight helps event crews plan views of a speaker and a sign language interpreter from four wheelchair spaces.</p><h2>1. Try a standing ovation</h2><p>Select a blue wheelchair pin. Compare seated and standing views. The overview shows only the spectators blocking that space. Seat view includes the full crowd.</p><h2>2. Protect ticket holders</h2><p>In Seating plan, lock seats you cannot change. Each companion stays seated beside their guest.</p><h2>3. Review the changes</h2><p>Find a clear view tests stage marks, seat assignments and wheelchair rows. Confirm volunteers can stay seated or set new volunteers to zero. Export a crew sheet and check the venue in person.</p>${button('method', 'See modeling assumptions', 'border wide')}`,
+      `<p>Rowlight helps event crews plan views of a speaker and a sign language interpreter from four wheelchair spaces.</p><h2>1. Try a standing ovation</h2><p>Select a blue wheelchair pin. Compare seated and standing views. Choose Show blockers only to isolate the people in the way. Select a colored grid to see which parts of the target are hidden.</p><h2>2. Protect ticket holders</h2><p>In Seating plan, lock seats you cannot change. Each companion stays seated beside their guest.</p><h2>3. Review the changes</h2><p>Find a clear view tests stage marks, seat assignments and wheelchair rows. Confirm volunteers can stay seated or set new volunteers to zero. Export a crew sheet and check the venue in person.</p>${button('method', 'See modeling assumptions', 'border wide')}`,
     ),
   method: () =>
     open(
@@ -936,9 +1118,10 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('button')?.dataset.action
   if (!a || a.startsWith('tab-')) return
   if (Object.hasOwn(actions, a)) actions[a]()
-  else if (['hall', 'eye', 'plan'].includes(a)) {
+  else if (['hall', 'eye', 'plan', 'compare'].includes(a)) {
     mode = a
-    persist()
+    if (mode === 'compare') before = false
+    if (!preview) persist()
     render()
   } else if (a.startsWith('load')) {
     mode = hall ? 'hall' : 'plan'
@@ -963,7 +1146,9 @@ document.addEventListener('click', (e) => {
   if (!dialog.open && e.detail === 0 && a !== 'skip') {
     const next =
       a === 'review'
-        ? 'before'
+        ? mode === 'compare'
+          ? 'adjust-plan'
+          : 'before'
         : a === 'apply'
           ? 'export'
           : a.startsWith('assign:')
