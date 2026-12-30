@@ -1,0 +1,8 @@
+/skill/
+/main_SKILL.md
+/aux_champion_SKILL.md
+/.local/
+/node_modules/
+/dist/
+.env*
+*.log

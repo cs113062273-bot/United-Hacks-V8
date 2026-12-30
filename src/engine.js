@@ -1,0 +1,118 @@
+export const examples = [
+  {name:'Graduation hall', rows:6, bank:6, pitch:1.3, aisle:1.6, stage:.68, speaker:-.9, signer:2.4, eye:1.16, standing:1.76, seated:1.34, margin:0},
+  {name:'Community theatre', rows:8, bank:5, pitch:1.38, aisle:1.3, stage:.46, speaker:.3, signer:-2.1, eye:1.1, standing:1.84, seated:1.38, margin:.04},
+  {name:'Lecture room', rows:5, bank:4, pitch:1.4, aisle:1.8, stage:.86, speaker:-.6, signer:1.8, eye:1.22, standing:1.72, seated:1.3, margin:0}
+]
+export const limits = {
+  rows:[4,12,1,'Rows'], bank:[4,9,1,'Seats per side'], pitch:[1.25,1.8,.01,'Row spacing'], aisle:[1.1,2.4,.01,'Center aisle'],
+  stage:[.25,1.2,.01,'Stage height'],speaker:[-1.2,1.2,.01,'Speaker offset'],signer:[-2.7,2.7,.01,'Interpreter offset'],
+  eye:[1,1.45,.01,'Wheelchair eye level'], standing:[1.55,2.1,.01,'Standing height'], seated:[1.2,1.54,.01,'Seated height'],margin:[0,.12,.01,'Extra crowd height']
+}
+export function layout(p) {
+  const seats=[], bays=[], width=2*(p.bank*.63+.36+1.1)+p.aisle
+  const end=2.2+(p.rows-1)*p.pitch
+  for(let r=0;r<p.rows;r++){
+    const letter=String.fromCharCode(65+r)
+    const outer=r===1, inner=r===p.rows-2
+    for(let j=0;j<2*p.bank;j++){
+      const left=j<p.bank, k=left?p.bank-1-j:j-p.bank
+      const bay=(outer&&k===p.bank-1)||(inner&&k===0)
+      const companion=(outer&&k===p.bank-2)||(inner&&k===1)
+      const x=(left?-1:1)*(p.aisle/2+.315+k*.63+(inner?.36:0)+(outer&&bay?.18:0)-(inner&&bay?.18:0))
+      const seat={id:letter+(j+1),x,z:2.2+r*p.pitch,r,bay,companion}
+      if(bay){
+        seat.partner=letter+(j+1+(left===outer?1:-1))
+        bays.push(seat)
+      }
+      seats.push(seat)
+    }
+  }
+  return {seats,bays,width,end,byId:Object.fromEntries(seats.map(s=>[s.id,s]))}
+}
+// Target grids cover the speaker's face and the interpreter's signing window.
+// Coordinates are in metres. The stage lip is z=0 and positive z points
+// from the viewer's perspective toward the rear of the audience.
+export function targets(p) {
+  return [
+    {name:'Speaker',x:p.speaker,z:-.91,y:p.stage+1.61,w:.18,h:.20},
+    {name:'Interpreter',x:p.signer,z:-.73,y:p.stage+1.38,w:.64,h:.68}
+  ]
+}
+// A head ellipsoid above a vertical elliptic shoulder/torso envelope.
+// Exact finite-segment intersections, including grazing hits.
+export function crosses(o,t,s,H) {
+  const x=o.x-s.x,z=o.z-s.z, u=t.x-o.x,v=t.z-o.z,d=t.y-o.y
+  const a=u*u+v*v,b=x*u+z*v
+  const h=o.y-H+.135, k=(.105/.135)**2
+  const f=Math.max(0,Math.min(1,-(b+k*h*d)/(a+k*d*d)))
+  if((x+u*f)**2+(z+v*f)**2+k*(h+d*f)**2 <= .105**2) return true
+  const top=H-.235
+  if(Math.min(o.y,t.y)>top)return false
+  const l=(.218/.129)**2
+  const m=-(x*u+l*z*v)/(u*u+l*v*v)
+  const cut=d===0?1:(top-o.y)/d
+  const g=Math.max(d<0?Math.max(0,cut):0, Math.min(d>0?Math.min(1,cut):1,m))
+  return (x+u*g)**2+l*(z+v*g)**2 <= .218**2
+}
+export const height=(p,s,up)=>s.bay?p.eye+.115:(up&&!s.companion?p.standing:p.seated)+p.margin
+// Slice the viewing pyramid by depth. In each slice, clamp the centre of
+// the ellipsoid to the nearest point of the rectangular cross section.
+// Each clamp switch splits a convex quadratic into analytic subproblems.
+export function overlaps(o,t,s,H) {
+  const dz=t.z-o.z, z=o.z-s.z
+  const lo=(-z+.129)/dz, hi=(-z-.129)/dz
+  const u=t.x-o.x, v=t.y-o.y, x=o.x-s.x
+  const left=u-t.w/2, right=u+t.w/2, bottom=v-t.h/2, top=v+t.h/2
+  if(Math.min(x+left*lo,x+left*hi)>.218 || Math.max(x+right*lo,x+right*hi)<-.218 ||
+    o.y+Math.min(bottom*lo,bottom*hi)>H)return false
+  function hit(head){
+    const y=o.y-H+(head?.135:.235)
+    const cuts=[lo,hi]
+    for(const f of [-x/left,-x/right,-y/bottom,-y/top])if(f>lo&&f<hi)cuts.push(f)
+    cuts.sort((a,b)=>a-b)
+    const rx=head?.105:.218,rz=head?.105:.129
+    for(let i=1;i<cuts.length;i++){
+      const a=cuts[i-1],b=cuts[i],m=(a+b)/2
+      const sx=x+left*m>0?left:x+right*m<0?right:null
+      const sy=y+bottom*m>0?bottom:head&&y+top*m<0?top:null
+      if(!head&&sy!==null)continue
+      const X=sx===null?0:x/rx, Y=sy===null?0:y/.135, Z=z/rz
+      const A=sx/rx,B=sy/.135,C=dz/rz
+      const f=Math.min(b,Math.max(a,-(X*A+Y*B+Z*C)/(A*A+B*B+C*C)))
+      if((X+A*f)**2+(Y+B*f)**2+(Z+C*f)**2<=1+1e-10)return true
+    }
+    return false
+  }
+  return hit(true)||hit(false)
+}
+export function check(p,room,seat,up,held=[],grid=7,stay=[]) {
+  const o={x:seat.x,z:seat.z,y:p.eye}
+  const crowd=room.seats.filter(s=>s.r<seat.r&&!held.includes(s.id)).reverse()
+  const fields=targets(p).map(target=>{
+    const counts=new Map(), rays=[]
+    for(const s of crowd)if(overlaps(o,target,s,height(p,s,up&&!stay.includes(s.id)))) counts.set(s.id,0)
+    for(let j=0;j<grid;j++)for(let i=0;i<grid;i++){
+      const t={x:target.x+(i/(grid-1)-.5)*target.w,y:target.y+(.5-j/(grid-1))*target.h,z:target.z}
+      const hits=[]
+      for(const s of crowd) if(crosses(o,t,s,height(p,s,up&&!stay.includes(s.id)))){
+        hits.push(s.id)
+        counts.set(s.id,(counts.get(s.id)||0)+1)
+      }
+      rays.push({t,hits})
+    }
+    const blocked=rays.filter(r=>r.hits.length).length
+    return {target,counts,rays,blocked,visible:Math.round(100*(1-blocked/rays.length))}
+  })
+  const ids=[...new Set(fields.flatMap(f=>[...f.counts.keys()]))]
+  return {o,seat,fields,ids,clear:ids.length===0}
+}
+export const inspect=(p,room,up,held=[],grid,stay=[])=>room.bays.map(b=>check(p,room,b,up,held,grid,stay))
+export function marks(p,locked=false){
+  const axis=[-2.7,-2.4,-2.1,-1.8,-1.5,-1.2,-.9,-.6,-.3,0,.3,.6,.9,1.2,1.5,1.8,2.1,2.4,2.7]
+  const out=[]
+  for(const speaker of new Set([p.speaker,...(locked?[]:axis.slice(5,14))]))
+    for(const signer of new Set([p.signer,...(locked?[]:axis)]))
+      if(Math.abs(speaker-signer)>=1.1)out.push({...p,speaker,signer})
+  return out
+}
+
