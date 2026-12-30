@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="./mark.svg"><title>Rowlight · Accessible seating planner</title>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="./mark.svg" alt="" width="34" height="34">Rowlight</div>
+  <div class="divider"></div>
+  <button id="venue" data-action="venues"></button>
+  <span id="history"></span>
+  <span class="spacer"></span>
+  <button data-action="guide" class="icon" aria-label="How Rowlight works" title="How Rowlight works"><i data-lucide="circle-help"></i></button>
+  <button data-action="edit" class="border"><i data-lucide="sliders-horizontal"></i>Edit venue</button>
+  <button data-action="export" class="primary"><i data-lucide="download"></i>Export plan</button>
+</header>
+<main>
+<section id="workspace" aria-label="Venue">
+  <div id="view"></div>
+  <canvas id="scene" aria-label="3D sightline model. Use the seating plan for keyboard access to each position."></canvas>
+  <div id="markers"></div>
+  <div id="floor"></div>
+  <div id="tools"></div>
+  <div id="legend"></div>
+  <div id="notice" role="status"></div>
+</section>
+<aside aria-label="Sightline checks"></aside>
+</main>
+<dialog></dialog>
+<script type="module" src="/src/app.js"></script>
+</body>
+</html>
